@@ -51,6 +51,16 @@ export function fmtBRDataHora(iso: string): string {
 /** Menor/maior ano aceito num campo de data (evita erros de digitação, ex.: ano 20026). */
 export const ANO_MIN = 2000
 export const ANO_MAX = 2100
+
+/** Primeiro dia (ISO 'YYYY-MM-DD') do mês de uma data — padrão: mês corrente. */
+export function inicioMes(iso: string = hojeISO()): string {
+  return `${iso.slice(0, 8)}01`
+}
+/** Último dia (ISO 'YYYY-MM-DD') do mês de uma data — padrão: mês corrente. */
+export function fimMes(iso: string = hojeISO()): string {
+  const [y, m] = iso.split('-').map(Number)
+  return `${iso.slice(0, 8)}${new Date(y, m, 0).getDate()}`
+}
 /** True quando a ISO é uma data real com ano de 4 dígitos dentro de [ANO_MIN, ANO_MAX]. */
 export function dataValida(iso: string): boolean {
   if (!iso) return false

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../auth/AuthContext'
 import { podeVerValorFornecedor } from '../../auth/types'
 import { FiltrosToggle } from '../../components/FiltrosToggle'
-import { fmtBRL, fmtBRfull, fmtMesAno, hojeISO, ANO_MIN, ANO_MAX } from './helpers'
+import { fmtBRL, fmtBRfull, fmtMesAno, inicioMes, fimMes, ANO_MIN, ANO_MAX } from './helpers'
 import { loadCadastros, loadPedidos, type Cadastros, type Pedido, type TipoLogo } from './data'
 
 const CADASTROS_VAZIO: Cadastros = { clientes: [], uniformes: [], cores: [], tecidos: [], fornecedores: [] }
@@ -20,9 +20,6 @@ interface LinhaCobranca {
   dataPedido: string
 }
 
-/** Mês corrente (YYYY-MM), usado como período padrão do fechamento. */
-const mesAtual = () => hojeISO().slice(0, 7)
-
 export function CobrancaLogomarca() {
   const { user } = useAuth()
   const [loading, setLoading] = useState(true)
@@ -30,8 +27,8 @@ export function CobrancaLogomarca() {
   const [cadastros, setCadastros] = useState<Cadastros>(CADASTROS_VAZIO)
   const [pedidos, setPedidos] = useState<Pedido[]>([])
 
-  const [mesDe, setMesDe] = useState(mesAtual())
-  const [mesAte, setMesAte] = useState(mesAtual())
+  const [dataDe, setDataDe] = useState(inicioMes())
+  const [dataAte, setDataAte] = useState(fimMes())
   const [busca, setBusca] = useState('')
   const [filtrosAbertos, setFiltrosAbertos] = useState(true)
 
@@ -76,19 +73,19 @@ export function CobrancaLogomarca() {
     const t = busca.trim().toLowerCase()
     return linhas
       .filter((l) => {
-        // Corte da cobrança = mês de fechamento. Sem mês definido não entra no período.
-        if (mesDe && (!l.mesFechamento || l.mesFechamento < mesDe)) return false
-        if (mesAte && (!l.mesFechamento || l.mesFechamento > mesAte)) return false
+        // Filtro por período = data do pedido. Sem data definida não entra no intervalo.
+        if (dataDe && (!l.dataPedido || l.dataPedido < dataDe)) return false
+        if (dataAte && (!l.dataPedido || l.dataPedido > dataAte)) return false
         if (t && ![l.fornecedor, l.cliente, l.peca, l.tipo].join(' ').toLowerCase().includes(t)) return false
         return true
       })
       // Sempre do mais recente para o mais antigo.
       .sort((a, b) =>
+        b.dataPedido.localeCompare(a.dataPedido) ||
         b.mesFechamento.localeCompare(a.mesFechamento) ||
-        b.dataEnvio.localeCompare(a.dataEnvio) ||
-        b.dataPedido.localeCompare(a.dataPedido),
+        b.dataEnvio.localeCompare(a.dataEnvio),
       )
-  }, [linhas, mesDe, mesAte, busca])
+  }, [linhas, dataDe, dataAte, busca])
 
   const totais = useMemo(() => {
     const pecas = visiveis.reduce((s, l) => s + l.qtd, 0)
@@ -113,7 +110,7 @@ export function CobrancaLogomarca() {
     const ws = XLSX.utils.json_to_sheet(dados)
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'Cobrança Logomarca')
-    const periodo = mesDe === mesAte ? fmtMesAno(mesDe) : `${fmtMesAno(mesDe) || '...'} a ${fmtMesAno(mesAte) || '...'}`
+    const periodo = dataDe === dataAte ? fmtBRfull(dataDe) : `${fmtBRfull(dataDe) || '...'} a ${fmtBRfull(dataAte) || '...'}`
     XLSX.writeFile(wb, `Cobranca Logomarca - ${periodo}.xlsx`.replace(/\//g, '-'))
   }
 
@@ -133,7 +130,7 @@ export function CobrancaLogomarca() {
           <div className="text-[12px] font-semibold uppercase tracking-[0.14em] text-muted">Operações · Cobrança</div>
           <h1 className="mt-1 font-serif text-2xl font-semibold text-ink">Cobrança de Logomarca</h1>
           {filtrosAbertos && (
-            <p className="mt-1 text-sm text-muted">Aplicações de logomarca feitas por fornecedores terceiros, agrupadas pelo <b>mês de fechamento</b> (a data de corte da cobrança).</p>
+            <p className="mt-1 text-sm text-muted">Aplicações de logomarca feitas por fornecedores terceiros, filtradas por <b>período (data do pedido)</b>.</p>
           )}
         </div>
         {!filtrosAbertos && <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />}
@@ -143,14 +140,14 @@ export function CobrancaLogomarca() {
       {filtrosAbertos && (
         <div className="mb-4 flex flex-wrap items-end gap-3">
           <div>
-            <label className="mb-1 block text-[12px] font-medium text-muted">Fechamento de</label>
-            <input type="month" className={inp} value={mesDe} min={`${ANO_MIN}-01`} max={`${ANO_MAX}-12`} onChange={(e) => setMesDe(e.target.value)} />
+            <label className="mb-1 block text-[12px] font-medium text-muted">De</label>
+            <input type="date" className={inp} value={dataDe} min={`${ANO_MIN}-01-01`} max={`${ANO_MAX}-12-31`} onChange={(e) => setDataDe(e.target.value)} />
           </div>
           <div>
             <label className="mb-1 block text-[12px] font-medium text-muted">até</label>
-            <input type="month" className={inp} value={mesAte} min={`${ANO_MIN}-01`} max={`${ANO_MAX}-12`} onChange={(e) => setMesAte(e.target.value)} />
+            <input type="date" className={inp} value={dataAte} min={`${ANO_MIN}-01-01`} max={`${ANO_MAX}-12-31`} onChange={(e) => setDataAte(e.target.value)} />
           </div>
-          <button type="button" onClick={() => { setMesDe(''); setMesAte('') }} className="rounded-lg border border-line px-3 py-2 text-sm font-medium text-muted transition hover:bg-paper">Todos os meses</button>
+          <button type="button" onClick={() => { setDataDe(''); setDataAte('') }} className="rounded-lg border border-line px-3 py-2 text-sm font-medium text-muted transition hover:bg-paper">Todo o período</button>
           <div className="relative min-w-[200px] flex-1">
             <label className="mb-1 block text-[12px] font-medium text-muted">Buscar</label>
             <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Fornecedor, cliente, peça ou tipo…" className={`${inp} w-full`} />
@@ -175,7 +172,7 @@ export function CobrancaLogomarca() {
 
       {visiveis.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-line bg-surface p-12 text-center text-muted">
-          Nenhuma cobrança de logomarca {mesDe || mesAte || busca ? 'com esse filtro' : 'lançada ainda'}.
+          Nenhuma cobrança de logomarca {dataDe || dataAte || busca ? 'com esse filtro' : 'lançada ainda'}.
         </div>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-line bg-surface">
