@@ -222,6 +222,7 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
         'Conciliado por': l.conciliadoPor,
         'Fechado por': l.fechadoPor,
         'Mês de fechamento': fmtMesAno(l.mesFechamento),
+        'Data de envio': fmtBRfull(l.dataEnvio),
         'Data do pedido': fmtBRfull(l.dataPedido),
       }
     })
@@ -343,9 +344,12 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
                 <th className={th}>Peça</th>
                 {adapter.temTipo && <th className={th}>Tipo</th>}
                 <th className={`${th} text-right`}>Qtde</th>
+                <th className={`${th} text-right`}>Valor unit.</th>
                 <th className={`${th} text-right`}>Nosso valor</th>
                 <th className={`${th} text-right`}>Valor cobrado</th>
                 <th className={`${th} text-right`}>Diferença</th>
+                <th className={th}>Data de envio</th>
+                <th className={th}>Fechamento</th>
                 <th className={th}>Status</th>
               </tr>
             </thead>
@@ -370,6 +374,7 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
                     <td className={td}>{l.peca}</td>
                     {adapter.temTipo && <td className={td}>{l.tipo}</td>}
                     <td className={`${td} tnum text-right`}>{l.qtd.toLocaleString('pt-BR')}</td>
+                    <td className={`${td} tnum text-right text-muted`}>{fmtBRL(l.valorUnit)}</td>
                     <td className={`${td} tnum text-right`}>{fmtBRL(l.valorTotal)}</td>
                     <td className={`${td} text-right`}>
                       {editavel ? (
@@ -386,6 +391,8 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
                     <td className={`${td} tnum text-right ${dif == null ? 'text-muted' : dif > 0 ? 'text-neg' : dif < 0 ? 'text-pos' : 'text-muted'}`}>
                       {dif == null ? '—' : fmtBRL(dif)}
                     </td>
+                    <td className={`${td} tnum`}>{fmtBRfull(l.dataEnvio) || '—'}</td>
+                    <td className={`${td} tnum`}>{fmtMesAno(l.mesFechamento) || '—'}</td>
                     <td className={td}>
                       <span title={tip} className={`cursor-help whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATUS_CLASSE[l.status]}`}>{STATUS_LABEL[l.status]}</span>
                     </td>
@@ -397,7 +404,10 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
               <tr className="border-t-2 border-line bg-paper">
                 <td className={`${td} font-semibold`} colSpan={colSpanInfo}>Total ({totais.itens})</td>
                 <td className={`${td} tnum text-right font-semibold`}>{totais.pecas.toLocaleString('pt-BR')}</td>
+                <td className={td}></td>
                 <td className={`${td} tnum text-right font-semibold`}>{fmtBRL(totais.valor)}</td>
+                <td className={td}></td>
+                <td className={td}></td>
                 <td className={td}></td>
                 <td className={td}></td>
                 <td className={td}></td>
