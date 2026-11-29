@@ -82,7 +82,29 @@ export interface Cadastro {
   bloqueado?: boolean
 }
 
-export interface LogoItem {
+/** Status da conciliação/fechamento de um custo de fornecedor (oficina ou logomarca). */
+export type StatusFechamento = 'aberto' | 'em_analise' | 'fechado'
+
+/** Campos de conciliação/fechamento comuns a oficina e logomarca (preenchidos no fluxo de cobrança). */
+export interface Fechamento {
+  status?: StatusFechamento      // ausente = 'aberto'
+  valorCobrado?: number | null   // valor que o fornecedor está cobrando (digitado na conciliação)
+  conciliadoPor?: string         // nome de quem enviou p/ análise
+  conciliadoEm?: string          // timestamp ISO
+  fechadoPor?: string            // nome de quem fez o fechamento oficial
+  fechadoEm?: string             // timestamp ISO
+}
+
+/** Alterações de status para gravar (chaves presentes = colunas a atualizar; null = limpar). */
+export interface FechamentoPatch {
+  status: StatusFechamento
+  conciliadoPor?: string | null
+  conciliadoEm?: string | null
+  fechadoPor?: string | null
+  fechadoEm?: string | null
+}
+
+export interface LogoItem extends Fechamento {
   tipo: TipoLogo
   fornecedorId?: string | null
   fornecedorNome?: string
@@ -101,7 +123,7 @@ export interface LogoInput {
 }
 
 /** Dados da Oficina (facção) que costura o item — base para a cobrança do fornecedor. */
-export interface Oficina {
+export interface Oficina extends Fechamento {
   fornecedorId: string | null
   fornecedorNome: string   // resolvido para exibição (vazio no load; a lista de fornecedores resolve na tela)
   mesFechamento: string    // 'YYYY-MM' | '' — mês em que a produção do fornecedor fecha
@@ -452,8 +474,8 @@ export async function loadPedidos(opts?: { incluirExcluidos?: boolean }): Promis
   const opQuery = supabase!.from('op').select('id, cliente_id, numero_proposta, numero_pedido, vendedor, data_pedido, prioridade, evento, amostra, data_entrega, observacao, excluido, excluido_em, excluido_por, clientes(nome)').order('data_pedido', { ascending: false })
   const [ops, prods, logos, datas, hist, nfs] = await Promise.all([
     opts?.incluirExcluidos ? opQuery : opQuery.eq('excluido', false),
-    supabase!.from('op_produtos').select('id, op_id, uniforme_id, cor_id, tecido_id, numero_proposta, numero_pedido, vendedor, qtd, valor_unitario, prioridade, status, situacao_auto, etapa_id, progresso, responsavel, previsao_entrega, observacao, evento, amostra, grade, oficina_fornecedor_id, oficina_mes_fechamento, oficina_data_envio, oficina_valor_unitario, uniformes(nome), cores(nome), tecidos(nome)'),
-    supabase!.from('op_produto_logo').select('produto_id, tipo, fornecedor_id, mes_fechamento, data_envio, valor_unitario, fornecedores(nome)'),
+    supabase!.from('op_produtos').select('id, op_id, uniforme_id, cor_id, tecido_id, numero_proposta, numero_pedido, vendedor, qtd, valor_unitario, prioridade, status, situacao_auto, etapa_id, progresso, responsavel, previsao_entrega, observacao, evento, amostra, grade, oficina_fornecedor_id, oficina_mes_fechamento, oficina_data_envio, oficina_valor_unitario, oficina_status, oficina_valor_cobrado, oficina_conciliado_por, oficina_conciliado_em, oficina_fechado_por, oficina_fechado_em, uniformes(nome), cores(nome), tecidos(nome)'),
+    supabase!.from('op_produto_logo').select('produto_id, tipo, fornecedor_id, mes_fechamento, data_envio, valor_unitario, status, valor_cobrado, conciliado_por, conciliado_em, fechado_por, fechado_em, fornecedores(nome)'),
     supabase!.from('op_produto_etapa').select('produto_id, etapa_id, data_conclusao'),
     supabase!.from('op_etapa_historico').select('id, produto_id, kind, etapa_de, etapa_para, data, texto, usuario, created_at').order('created_at'),
     supabase!.from('op_nf').select('id, op_id, numero, data_emissao, valor, frete_mm, frete_empresa, frete_valor').order('created_at'),
@@ -477,6 +499,10 @@ export async function loadPedidos(opts?: { incluirExcluidos?: boolean }): Promis
     arr.push({
       tipo: l.tipo as TipoLogo, fornecedorId: (l.fornecedor_id as string) ?? null, fornecedorNome: rel(l.fornecedores),
       mesFechamento: (l.mes_fechamento as string) ?? '', dataEnvio: dateOnly(l.data_envio), valorUnitario: Number(l.valor_unitario) || 0,
+      status: (l.status as StatusFechamento) ?? 'aberto',
+      valorCobrado: l.valor_cobrado != null ? Number(l.valor_cobrado) : null,
+      conciliadoPor: (l.conciliado_por as string) ?? '', conciliadoEm: (l.conciliado_em as string) ?? '',
+      fechadoPor: (l.fechado_por as string) ?? '', fechadoEm: (l.fechado_em as string) ?? '',
     })
     logosByProd.set(l.produto_id as string, arr)
   }
@@ -527,6 +553,10 @@ export async function loadPedidos(opts?: { incluirExcluidos?: boolean }): Promis
         mesFechamento: (p.oficina_mes_fechamento as string) ?? '',
         dataEnvio: dateOnly(p.oficina_data_envio),
         valorUnitario: Number(p.oficina_valor_unitario) || 0,
+        status: (p.oficina_status as StatusFechamento) ?? 'aberto',
+        valorCobrado: p.oficina_valor_cobrado != null ? Number(p.oficina_valor_cobrado) : null,
+        conciliadoPor: (p.oficina_conciliado_por as string) ?? '', conciliadoEm: (p.oficina_conciliado_em as string) ?? '',
+        fechadoPor: (p.oficina_fechado_por as string) ?? '', fechadoEm: (p.oficina_fechado_em as string) ?? '',
       },
       logos: logosByProd.get(p.id as string) ?? [],
       datas: datasByProd.get(p.id as string) ?? {},
@@ -592,6 +622,63 @@ function logoRow(produtoId: string, l: LogoInput): Record<string, unknown> {
   return {
     produto_id: produtoId, tipo: l.tipo, fornecedor_id: l.fornecedorId,
     mes_fechamento: l.mesFechamento || null, data_envio: l.dataEnvio || null, valor_unitario: l.valorUnitario || null,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Conciliação / fechamento de cobrança (oficina e logomarca)
+// ---------------------------------------------------------------------------
+
+/** Salva o valor que a OFICINA está cobrando (conciliação) para um item. */
+export async function setOficinaValorCobrado(produtoId: string, valor: number | null): Promise<void> {
+  if (!supabase) return
+  const { error } = await supabase.from('op_produtos').update({ oficina_valor_cobrado: valor }).eq('id', produtoId)
+  if (error) throw new Error(error.message)
+}
+
+/** Salva o valor que a LOGOMARCA (tipo) está cobrando (conciliação) para um item. */
+export async function setLogoValorCobrado(produtoId: string, tipo: TipoLogo, valor: number | null): Promise<void> {
+  if (!supabase) return
+  const { error } = await supabase.from('op_produto_logo').update({ valor_cobrado: valor }).eq('produto_id', produtoId).eq('tipo', tipo)
+  if (error) throw new Error(error.message)
+}
+
+/** Colunas de status (prefixadas) para op_produtos. Só inclui o que o patch traz. */
+function oficinaStatusColumns(patch: FechamentoPatch): Record<string, unknown> {
+  const c: Record<string, unknown> = { oficina_status: patch.status }
+  if ('conciliadoPor' in patch) c.oficina_conciliado_por = patch.conciliadoPor ?? null
+  if ('conciliadoEm' in patch) c.oficina_conciliado_em = patch.conciliadoEm ?? null
+  if ('fechadoPor' in patch) c.oficina_fechado_por = patch.fechadoPor ?? null
+  if ('fechadoEm' in patch) c.oficina_fechado_em = patch.fechadoEm ?? null
+  return c
+}
+
+/** Atualiza o status de fechamento de vários itens de OFICINA de uma vez. */
+export async function setOficinaFechamento(produtoIds: string[], patch: FechamentoPatch): Promise<void> {
+  if (!supabase || produtoIds.length === 0) return
+  const { error } = await supabase.from('op_produtos').update(oficinaStatusColumns(patch)).in('id', produtoIds)
+  if (error) throw new Error(error.message)
+}
+
+/** Colunas de status (sem prefixo) para op_produto_logo. */
+function logoStatusColumns(patch: FechamentoPatch): Record<string, unknown> {
+  const c: Record<string, unknown> = { status: patch.status }
+  if ('conciliadoPor' in patch) c.conciliado_por = patch.conciliadoPor ?? null
+  if ('conciliadoEm' in patch) c.conciliado_em = patch.conciliadoEm ?? null
+  if ('fechadoPor' in patch) c.fechado_por = patch.fechadoPor ?? null
+  if ('fechadoEm' in patch) c.fechado_em = patch.fechadoEm ?? null
+  return c
+}
+
+/** Atualiza o status de fechamento de várias aplicações de LOGOMARCA (chave produto_id+tipo). */
+export async function setLogoFechamento(keys: Array<{ produtoId: string; tipo: TipoLogo }>, patch: FechamentoPatch): Promise<void> {
+  if (!supabase || keys.length === 0) return
+  const cols = logoStatusColumns(patch)
+  const porTipo = new Map<TipoLogo, string[]>()
+  for (const k of keys) porTipo.set(k.tipo, [...(porTipo.get(k.tipo) ?? []), k.produtoId])
+  for (const [tipo, ids] of porTipo) {
+    const { error } = await supabase.from('op_produto_logo').update(cols).eq('tipo', tipo).in('produto_id', ids)
+    if (error) throw new Error(error.message)
   }
 }
 

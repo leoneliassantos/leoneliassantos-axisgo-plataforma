@@ -56,6 +56,18 @@ export function podeVerFinanceiro(role: Role): boolean {
 export function podeExcluirProducao(role: Role): boolean {
   return role === 'admin' || role === 'diretoria' || role === 'user'
 }
+/** Conciliar e enviar cobrança para análise (Aberto → Em análise) — todos que veem custos de fornecedor. */
+export function podeConciliar(role: Role): boolean {
+  return podeVerValorFornecedor(role)
+}
+/** Fechamento OFICIAL da cobrança (Em análise → Fechado) — só Diretoria/Admin (legado 'user' também). */
+export function podeFecharOficial(role: Role): boolean {
+  return role === 'admin' || role === 'diretoria' || role === 'user'
+}
+/** Reabrir uma cobrança fechada (→ Aberto) — só Diretoria/Admin (legado 'user' também). */
+export function podeReabrir(role: Role): boolean {
+  return role === 'admin' || role === 'diretoria' || role === 'user'
+}
 
 export interface AppUser {
   id: string

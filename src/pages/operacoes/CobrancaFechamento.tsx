@@ -1,0 +1,443 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useAuth } from '../../auth/AuthContext'
+import { podeVerValorFornecedor, podeConciliar, podeFecharOficial, podeReabrir } from '../../auth/types'
+import { FiltrosToggle } from '../../components/FiltrosToggle'
+import { Modal, BtnPrimary, BtnGhost } from './Modal'
+import { fmtBRL, fmtBRfull, fmtMesAno, fmtBRDataHora, inicioMes, fimMes, ANO_MIN, ANO_MAX } from './helpers'
+import {
+  loadCadastros, loadPedidos, type Cadastros, type Pedido,
+  type StatusFechamento, type FechamentoPatch,
+} from './data'
+
+/** Uma linha de cobrança — um item (oficina) ou uma aplicação (logomarca). */
+export interface LinhaFechamento {
+  key: string              // única: oficina = produtoId; logomarca = produtoId + '|' + tipo
+  produtoId: string
+  tipo?: string            // só logomarca (Bordado/Silk/DTF)
+  fornecedorId: string | null
+  fornecedor: string
+  cliente: string
+  peca: string
+  qtd: number
+  valorUnit: number
+  valorTotal: number       // nosso valor = qtd × valorUnit
+  mesFechamento: string
+  dataEnvio: string
+  dataPedido: string
+  status: StatusFechamento
+  valorCobrado: number | null
+  conciliadoPor: string
+  conciliadoEm: string
+  fechadoPor: string
+  fechadoEm: string
+}
+
+/** Liga a tela genérica à fonte concreta (oficina ou logomarca). */
+export interface AdapterCobranca {
+  eyebrow: string
+  titulo: string
+  subtitulo: string
+  entidade: string            // 'Oficina' | 'Logomarca' (rótulo do botão/mensagens)
+  temTipo: boolean            // mostra a coluna Tipo
+  buscaPlaceholder: string
+  exportSheet: string
+  exportPrefixoArquivo: string
+  montarLinhas: (pedidos: Pedido[], cadastros: Cadastros) => LinhaFechamento[]
+  salvarValorCobrado: (linha: LinhaFechamento, valor: number | null) => Promise<void>
+  salvarStatus: (linhas: LinhaFechamento[], patch: FechamentoPatch) => Promise<void>
+}
+
+type Acao = 'analise' | 'oficial' | 'reabrir'
+type StatusFiltro = StatusFechamento | 'todos'
+
+const STATUS_LABEL: Record<StatusFechamento, string> = {
+  aberto: 'Aberto',
+  em_analise: 'Em análise',
+  fechado: 'Fechado',
+}
+const STATUS_CLASSE: Record<StatusFechamento, string> = {
+  aberto: 'bg-paper text-muted border border-line',
+  em_analise: 'bg-brand/10 text-brand border border-brand/30',
+  fechado: 'bg-pos/10 text-pos border border-pos/30',
+}
+
+export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
+  const { user } = useAuth()
+  const role = user?.role
+  const canConciliar = role ? podeConciliar(role) : false
+  const canOficial = role ? podeFecharOficial(role) : false
+  const canReabrir = role ? podeReabrir(role) : false
+
+  const [loading, setLoading] = useState(true)
+  const [erro, setErro] = useState<string | null>(null)
+  const [cadastros, setCadastros] = useState<Cadastros>({ clientes: [], uniformes: [], cores: [], tecidos: [], fornecedores: [] })
+  const [pedidos, setPedidos] = useState<Pedido[]>([])
+
+  const [dataDe, setDataDe] = useState(inicioMes())
+  const [dataAte, setDataAte] = useState(fimMes())
+  const [fornecedorId, setFornecedorId] = useState('')
+  const [statusFiltro, setStatusFiltro] = useState<StatusFiltro>('aberto')
+  const [busca, setBusca] = useState('')
+  const [filtrosAbertos, setFiltrosAbertos] = useState(true)
+
+  const [sel, setSel] = useState<Set<string>>(new Set())
+  const [cobrado, setCobrado] = useState<Record<string, number | null>>({}) // overrides salvos nesta sessão
+  const [draft, setDraft] = useState<Record<string, string>>({})            // valor em edição
+  const [modal, setModal] = useState<{ acao: Acao; linhas: LinhaFechamento[] } | null>(null)
+  const [salvando, setSalvando] = useState(false)
+
+  const carregar = useCallback(async () => {
+    setLoading(true); setErro(null)
+    try {
+      const [cad, peds] = await Promise.all([loadCadastros(), loadPedidos()])
+      setCadastros(cad); setPedidos(peds)
+      setSel(new Set()); setCobrado({}); setDraft({})
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Falha ao carregar.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+  useEffect(() => { carregar() }, [carregar])
+
+  // Troca de filtro limpa a seleção (evita misturar itens de status diferentes).
+  useEffect(() => { setSel(new Set()) }, [dataDe, dataAte, fornecedorId, statusFiltro, busca])
+
+  const linhas = useMemo(() => adapter.montarLinhas(pedidos, cadastros), [pedidos, cadastros, adapter])
+
+  // Valor cobrado efetivo (override salvo nesta sessão tem prioridade sobre o carregado).
+  const valorCobradoDe = useCallback(
+    (l: LinhaFechamento) => (l.key in cobrado ? cobrado[l.key] : l.valorCobrado),
+    [cobrado],
+  )
+
+  const fornecedoresPresentes = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const l of linhas) if (l.fornecedorId) m.set(l.fornecedorId, l.fornecedor)
+    return [...m.entries()].map(([id, nome]) => ({ id, nome })).sort((a, b) => a.nome.localeCompare(b.nome))
+  }, [linhas])
+
+  const visiveis = useMemo(() => {
+    const t = busca.trim().toLowerCase()
+    return linhas
+      .filter((l) => {
+        if (dataDe && (!l.dataPedido || l.dataPedido < dataDe)) return false
+        if (dataAte && (!l.dataPedido || l.dataPedido > dataAte)) return false
+        if (fornecedorId && l.fornecedorId !== fornecedorId) return false
+        if (statusFiltro !== 'todos' && l.status !== statusFiltro) return false
+        if (t && ![l.fornecedor, l.cliente, l.peca, l.tipo ?? ''].join(' ').toLowerCase().includes(t)) return false
+        return true
+      })
+      .sort((a, b) =>
+        b.dataPedido.localeCompare(a.dataPedido) ||
+        b.mesFechamento.localeCompare(a.mesFechamento) ||
+        b.dataEnvio.localeCompare(a.dataEnvio),
+      )
+  }, [linhas, dataDe, dataAte, fornecedorId, statusFiltro, busca])
+
+  // A ação que o usuário atual pode aplicar a cada linha, conforme o status dela.
+  const acaoDaLinha = useCallback((l: LinhaFechamento): Acao | null => {
+    if (l.status === 'aberto' && canConciliar) return 'analise'
+    if (l.status === 'em_analise' && canOficial) return 'oficial'
+    if (l.status === 'fechado' && canReabrir) return 'reabrir'
+    return null
+  }, [canConciliar, canOficial, canReabrir])
+
+  const selecionaveis = useMemo(() => visiveis.filter((l) => acaoDaLinha(l)), [visiveis, acaoDaLinha])
+  const selecionadas = useMemo(() => visiveis.filter((l) => sel.has(l.key)), [visiveis, sel])
+
+  const porAcao = (acao: Acao) => selecionadas.filter((l) => acaoDaLinha(l) === acao)
+
+  const resumoSel = useMemo(() => {
+    const nosso = selecionadas.reduce((s, l) => s + l.valorTotal, 0)
+    const cobr = selecionadas.reduce((s, l) => s + (valorCobradoDe(l) ?? 0), 0)
+    return { qtd: selecionadas.length, nosso, cobrado: cobr, dif: cobr - nosso }
+  }, [selecionadas, valorCobradoDe])
+
+  const totais = useMemo(() => {
+    const valor = visiveis.reduce((s, l) => s + l.valorTotal, 0)
+    const pecas = visiveis.reduce((s, l) => s + l.qtd, 0)
+    const forn = new Set(visiveis.map((l) => l.fornecedor)).size
+    return { valor, pecas, itens: visiveis.length, forn }
+  }, [visiveis])
+
+  function toggle(key: string) {
+    setSel((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n })
+  }
+  function toggleTodos() {
+    const todas = selecionaveis.map((l) => l.key)
+    const marcadas = todas.every((k) => sel.has(k))
+    setSel(marcadas ? new Set() : new Set(todas))
+  }
+
+  async function salvarCobrado(l: LinhaFechamento) {
+    const raw = draft[l.key]
+    if (raw === undefined) return
+    const num = raw.trim() === '' ? null : (Number(raw) || 0)
+    setDraft((d) => { const n = { ...d }; delete n[l.key]; return n })
+    if (num === valorCobradoDe(l)) return
+    try {
+      await adapter.salvarValorCobrado(l, num)
+      setCobrado((c) => ({ ...c, [l.key]: num }))
+    } catch {
+      setErro('Falha ao salvar o valor cobrado.')
+    }
+  }
+
+  async function executar() {
+    if (!modal) return
+    const nome = user?.nome || 'Usuário'
+    const agora = new Date().toISOString()
+    const patch: FechamentoPatch =
+      modal.acao === 'analise' ? { status: 'em_analise', conciliadoPor: nome, conciliadoEm: agora }
+      : modal.acao === 'oficial' ? { status: 'fechado', fechadoPor: nome, fechadoEm: agora }
+      : { status: 'aberto', conciliadoPor: null, conciliadoEm: null, fechadoPor: null, fechadoEm: null }
+    setSalvando(true)
+    try {
+      await adapter.salvarStatus(modal.linhas, patch)
+      setModal(null)
+      await carregar()
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Falha ao salvar.')
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  async function exportar() {
+    const XLSX = await import('xlsx')
+    const dados = visiveis.map((l) => {
+      const vc = valorCobradoDe(l)
+      return {
+        Fornecedor: l.fornecedor,
+        Cliente: l.cliente,
+        Peça: l.peca,
+        ...(adapter.temTipo ? { Tipo: l.tipo ?? '' } : {}),
+        'Qtde de peças': l.qtd,
+        'Valor unitário': l.valorUnit,
+        'Nosso valor': l.valorTotal,
+        'Valor cobrado': vc ?? '',
+        Diferença: vc != null ? vc - l.valorTotal : '',
+        Status: STATUS_LABEL[l.status],
+        'Conciliado por': l.conciliadoPor,
+        'Fechado por': l.fechadoPor,
+        'Mês de fechamento': fmtMesAno(l.mesFechamento),
+        'Data do pedido': fmtBRfull(l.dataPedido),
+      }
+    })
+    const ws = XLSX.utils.json_to_sheet(dados)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, adapter.exportSheet)
+    const periodo = dataDe === dataAte ? fmtBRfull(dataDe) : `${fmtBRfull(dataDe) || '...'} a ${fmtBRfull(dataAte) || '...'}`
+    XLSX.writeFile(wb, `${adapter.exportPrefixoArquivo} - ${periodo}.xlsx`.replace(/\//g, '-'))
+  }
+
+  if (user && !podeVerValorFornecedor(user.role))
+    return <div className="mx-auto mt-10 max-w-lg rounded-xl border border-line bg-surface p-6 text-center text-muted">Seu perfil não tem acesso ao relatório de cobrança.</div>
+  if (loading) return <div className="py-20 text-center text-muted">Carregando…</div>
+  if (erro) return <div className="mx-auto mt-10 max-w-lg rounded-xl border border-neg/30 bg-neg/5 p-5 text-center text-neg">{erro}</div>
+
+  const th = 'sticky top-0 z-10 bg-paper px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-muted'
+  const td = 'px-3 py-2.5 text-sm text-ink'
+  const inp = 'rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-ink/40 focus:outline-none'
+  const colSpanInfo = 3 + (adapter.temTipo ? 1 : 0) + 1 // checkbox + fornecedor + cliente + peça (+ tipo)
+
+  return (
+    <div>
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <div className="text-[12px] font-semibold uppercase tracking-[0.14em] text-muted">{adapter.eyebrow}</div>
+          <h1 className="mt-1 font-serif text-2xl font-semibold text-ink">{adapter.titulo}</h1>
+          {filtrosAbertos && <p className="mt-1 text-sm text-muted">{adapter.subtitulo}</p>}
+        </div>
+        {!filtrosAbertos && <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />}
+      </div>
+
+      {filtrosAbertos && (
+        <div className="mb-4 flex flex-wrap items-end gap-3">
+          <div>
+            <label className="mb-1 block text-[12px] font-medium text-muted">De</label>
+            <input type="date" className={inp} value={dataDe} min={`${ANO_MIN}-01-01`} max={`${ANO_MAX}-12-31`} onChange={(e) => setDataDe(e.target.value)} />
+          </div>
+          <div>
+            <label className="mb-1 block text-[12px] font-medium text-muted">até</label>
+            <input type="date" className={inp} value={dataAte} min={`${ANO_MIN}-01-01`} max={`${ANO_MAX}-12-31`} onChange={(e) => setDataAte(e.target.value)} />
+          </div>
+          <button type="button" onClick={() => { setDataDe(''); setDataAte('') }} className="rounded-lg border border-line px-3 py-2 text-sm font-medium text-muted transition hover:bg-paper">Todo o período</button>
+          <div>
+            <label className="mb-1 block text-[12px] font-medium text-muted">Fornecedor</label>
+            <select className={inp} value={fornecedorId} onChange={(e) => setFornecedorId(e.target.value)}>
+              <option value="">Todos</option>
+              {fornecedoresPresentes.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-[12px] font-medium text-muted">Status</label>
+            <select className={inp} value={statusFiltro} onChange={(e) => setStatusFiltro(e.target.value as StatusFiltro)}>
+              <option value="aberto">Abertos</option>
+              <option value="em_analise">Em análise</option>
+              <option value="fechado">Fechados</option>
+              <option value="todos">Todos</option>
+            </select>
+          </div>
+          <div className="relative min-w-[180px] flex-1">
+            <label className="mb-1 block text-[12px] font-medium text-muted">Buscar</label>
+            <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder={adapter.buscaPlaceholder} className={`${inp} w-full`} />
+          </div>
+          <button type="button" onClick={exportar} disabled={visiveis.length === 0} className="inline-flex items-center gap-2 rounded-lg bg-ink px-3 py-2 text-sm font-medium text-surface transition hover:bg-ink/90 disabled:opacity-40">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4" /><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
+            Exportar
+          </button>
+          <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />
+        </div>
+      )}
+
+      {/* Resumo */}
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Kpi label="Valor total (nosso)" valor={fmtBRL(totais.valor)} destaque />
+        <Kpi label={adapter.temTipo ? 'Aplicações' : 'Itens'} valor={String(totais.itens)} />
+        <Kpi label="Peças" valor={totais.pecas.toLocaleString('pt-BR')} />
+        <Kpi label="Fornecedores" valor={String(totais.forn)} />
+      </div>
+
+      {/* Barra de ação (aparece com seleção) */}
+      {selecionadas.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand/30 bg-brand/5 px-4 py-3">
+          <div className="text-sm text-ink">
+            <b>{resumoSel.qtd}</b> selecionado(s) · Nosso <b className="tabular-nums">{fmtBRL(resumoSel.nosso)}</b> · Cobrado <b className="tabular-nums">{fmtBRL(resumoSel.cobrado)}</b> · Diferença{' '}
+            <b className={`tabular-nums ${resumoSel.dif > 0 ? 'text-neg' : resumoSel.dif < 0 ? 'text-pos' : 'text-muted'}`}>{fmtBRL(resumoSel.dif)}</b>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {canConciliar && (
+              <button type="button" disabled={porAcao('analise').length === 0} onClick={() => setModal({ acao: 'analise', linhas: porAcao('analise') })}
+                className="rounded-lg bg-ink px-3 py-2 text-sm font-semibold text-surface transition hover:bg-ink/90 disabled:opacity-40">Fechar {adapter.entidade}</button>
+            )}
+            {canOficial && (
+              <button type="button" disabled={porAcao('oficial').length === 0} onClick={() => setModal({ acao: 'oficial', linhas: porAcao('oficial') })}
+                className="rounded-lg bg-pos px-3 py-2 text-sm font-semibold text-white transition hover:brightness-110 disabled:opacity-40">Fechamento oficial</button>
+            )}
+            {canReabrir && (
+              <button type="button" disabled={porAcao('reabrir').length === 0} onClick={() => setModal({ acao: 'reabrir', linhas: porAcao('reabrir') })}
+                className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink transition hover:bg-paper disabled:opacity-40">Reabrir</button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {visiveis.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-line bg-surface p-12 text-center text-muted">
+          Nenhuma cobrança {dataDe || dataAte || busca || fornecedorId ? 'com esse filtro' : 'neste status'}.
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+          <table className="w-full border-collapse">
+            <thead>
+              <tr>
+                <th className={`${th} w-10`}>
+                  <input type="checkbox" aria-label="Selecionar todos" className="accent-ink" disabled={selecionaveis.length === 0}
+                    ref={(el) => { if (el) el.indeterminate = selecionadas.length > 0 && selecionadas.length < selecionaveis.length }}
+                    checked={selecionaveis.length > 0 && selecionaveis.every((l) => sel.has(l.key))} onChange={toggleTodos} />
+                </th>
+                <th className={th}>Fornecedor</th>
+                <th className={th}>Cliente</th>
+                <th className={th}>Peça</th>
+                {adapter.temTipo && <th className={th}>Tipo</th>}
+                <th className={`${th} text-right`}>Qtde</th>
+                <th className={`${th} text-right`}>Nosso valor</th>
+                <th className={`${th} text-right`}>Valor cobrado</th>
+                <th className={`${th} text-right`}>Diferença</th>
+                <th className={th}>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visiveis.map((l) => {
+                const podeAgir = acaoDaLinha(l) !== null
+                const editavel = l.status === 'aberto' && canConciliar
+                const vc = valorCobradoDe(l)
+                const dif = vc != null ? vc - l.valorTotal : null
+                const tip = l.status === 'fechado' ? `Fechado por ${l.fechadoPor || '—'} em ${fmtBRDataHora(l.fechadoEm) || '—'}`
+                  : l.status === 'em_analise' ? `Conciliado por ${l.conciliadoPor || '—'} em ${fmtBRDataHora(l.conciliadoEm) || '—'}`
+                  : 'Aberto — aguardando conciliação'
+                return (
+                  <tr key={l.key} className={`border-t border-line-2 hover:bg-paper ${sel.has(l.key) ? 'bg-brand/5' : ''}`}>
+                    <td className={td}>
+                      {podeAgir
+                        ? <input type="checkbox" className="accent-ink" checked={sel.has(l.key)} onChange={() => toggle(l.key)} aria-label={`Selecionar ${l.peca}`} />
+                        : <span className="block h-4 w-4" />}
+                    </td>
+                    <td className={`${td} font-medium`}>{l.fornecedor}</td>
+                    <td className={td}>{l.cliente}</td>
+                    <td className={td}>{l.peca}</td>
+                    {adapter.temTipo && <td className={td}>{l.tipo}</td>}
+                    <td className={`${td} tnum text-right`}>{l.qtd.toLocaleString('pt-BR')}</td>
+                    <td className={`${td} tnum text-right`}>{fmtBRL(l.valorTotal)}</td>
+                    <td className={`${td} text-right`}>
+                      {editavel ? (
+                        <input type="number" min={0} step="0.01" inputMode="decimal"
+                          className="w-28 rounded-lg border border-line bg-surface px-2 py-1 text-right text-sm tabular-nums focus:border-ink/40 focus:outline-none"
+                          placeholder="0,00"
+                          value={draft[l.key] !== undefined ? draft[l.key] : (vc != null ? String(vc) : '')}
+                          onChange={(e) => setDraft((d) => ({ ...d, [l.key]: e.target.value }))}
+                          onBlur={() => salvarCobrado(l)} />
+                      ) : (
+                        <span className="tabular-nums">{vc != null ? fmtBRL(vc) : '—'}</span>
+                      )}
+                    </td>
+                    <td className={`${td} tnum text-right ${dif == null ? 'text-muted' : dif > 0 ? 'text-neg' : dif < 0 ? 'text-pos' : 'text-muted'}`}>
+                      {dif == null ? '—' : fmtBRL(dif)}
+                    </td>
+                    <td className={td}>
+                      <span title={tip} className={`cursor-help whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATUS_CLASSE[l.status]}`}>{STATUS_LABEL[l.status]}</span>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-line bg-paper">
+                <td className={`${td} font-semibold`} colSpan={colSpanInfo}>Total ({totais.itens})</td>
+                <td className={`${td} tnum text-right font-semibold`}>{totais.pecas.toLocaleString('pt-BR')}</td>
+                <td className={`${td} tnum text-right font-semibold`}>{fmtBRL(totais.valor)}</td>
+                <td className={td}></td>
+                <td className={td}></td>
+                <td className={td}></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+
+      {modal && (
+        <Modal
+          title={modal.acao === 'analise' ? `Fechar ${adapter.entidade} — enviar para análise`
+            : modal.acao === 'oficial' ? 'Fechamento oficial'
+            : 'Reabrir cobrança'}
+          onClose={() => setModal(null)}
+          footer={<>
+            <BtnGhost type="button" onClick={() => setModal(null)} disabled={salvando}>Cancelar</BtnGhost>
+            <BtnPrimary type="button" onClick={executar} disabled={salvando}>{salvando ? 'Salvando…' : 'Confirmar'}</BtnPrimary>
+          </>}
+        >
+          <p className="text-sm text-ink">
+            {modal.acao === 'analise' && <>Você vai conciliar e enviar <b>{modal.linhas.length}</b> item(ns) para <b>análise da Diretoria</b>.</>}
+            {modal.acao === 'oficial' && <>Você vai dar o <b>fechamento oficial</b> em <b>{modal.linhas.length}</b> item(ns). Esse é o valor que será pago.</>}
+            {modal.acao === 'reabrir' && <>Você vai <b>reabrir</b> <b>{modal.linhas.length}</b> item(ns), voltando ao status <b>Aberto</b> (os registros de conciliação/fechamento serão limpos).</>}
+          </p>
+          <div className="mt-3 rounded-lg border border-line bg-paper px-3 py-2 text-sm">
+            <div className="flex justify-between"><span className="text-muted">Nosso valor</span><b className="tabular-nums">{fmtBRL(modal.linhas.reduce((s, l) => s + l.valorTotal, 0))}</b></div>
+            <div className="flex justify-between"><span className="text-muted">Valor cobrado</span><b className="tabular-nums">{fmtBRL(modal.linhas.reduce((s, l) => s + (valorCobradoDe(l) ?? 0), 0))}</b></div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+function Kpi({ label, valor, destaque }: { label: string; valor: string; destaque?: boolean }) {
+  return (
+    <div className={`rounded-xl border px-4 py-3 ${destaque ? 'border-brand/30 bg-brand/5' : 'border-line bg-surface'}`}>
+      <div className="text-[11px] uppercase tracking-wide text-muted">{label}</div>
+      <div className={`mt-0.5 font-serif text-xl font-semibold tabular-nums ${destaque ? 'text-brand' : 'text-ink'}`}>{valor}</div>
+    </div>
+  )
+}
