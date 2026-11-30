@@ -524,7 +524,7 @@ function OrcadoView() {
   const fluxo = useMemo(() => {
     const horizonte = ate || horizontePadrao
     const deFiltro = de || hoje
-    type Ev = { date: string; valor: number; tipo: Tipo; canal: string; quem: string; categoria: string; atrasado: boolean; numero: string; item: string }
+    type Ev = { date: string; valor: number; tipo: Tipo; canal: string; quem: string; categoria: string; atrasado: boolean; numero: string; item: string; t: TituloOrcado }
     const eventos: Ev[] = []
     for (const r of rows) {
       const canal = r.origem || 'Recebimentos'
@@ -534,7 +534,7 @@ function OrcadoView() {
       eventos.push({
         date, valor: r.valor, tipo: r.tipo, canal, quem: r.participante || '(sem nome)',
         categoria: r.tipo === 'saida' ? (r.categoria || SEM_CAT) : '', atrasado: date < hoje,
-        numero: r.numero || r.documento || '', item: r.parcela || '',
+        numero: r.numero || r.documento || '', item: r.parcela || '', t: r,
       })
     }
     const catOk = (c: string) => selCat === null || selCat.has(c || SEM_CAT)
@@ -584,7 +584,7 @@ function OrcadoView() {
       if (c.key === '__atrasado__') { saldoInicial[c.key] = NaN; saldoFinal[c.key] = NaN; continue }
       saldoInicial[c.key] = prev; saldoFinal[c.key] = prev + te - ts; prev = saldoFinal[c.key]
     }
-    const eventosDet = dentro.map((e) => ({ colKey: bucketKey(e), tipo: e.tipo, canal: e.canal, categoria: e.categoria || SEM_CAT, quem: e.quem, date: e.date, valor: e.valor, numero: e.numero, item: e.item }))
+    const eventosDet = dentro.map((e) => ({ colKey: bucketKey(e), tipo: e.tipo, canal: e.canal, categoria: e.categoria || SEM_CAT, quem: e.quem, date: e.date, valor: e.valor, numero: e.numero, item: e.item, t: e.t }))
     return { cols, entradaRows, despesaRows, totalEntradas, totalSaidas, fluxoOp, saldoInicial, saldoFinal, eventos: eventosDet }
   }, [rows, de, ate, horizontePadrao, gran, origemOk, selCat, aberturaValor, hoje])
 
@@ -695,6 +695,7 @@ function OrcadoView() {
       setRows((prev) => prev.map((r) => montarTitulo(r, catMap, m)))
     }
     setReagendando(null)
+    setComp(null)   // fecha também a composição (o título saiu daquela célula)
     setAviso(`Título reagendado para ${br(dataNova)}. Lembre de atualizar o Omie e reenviar a base.`)
   }
 
@@ -710,6 +711,7 @@ function OrcadoView() {
       const m = new Map(lista.map((x) => [x.chave, x]))
       setRows((prev) => prev.map((r) => montarTitulo(r, catMap, m)))
     }
+    setComp(null)   // fecha a composição (a data do título mudou de volta)
     setAviso('Reagendamento desfeito.')
   }
 
@@ -807,15 +809,16 @@ function OrcadoView() {
 
       {editAbertura && <ModalAberturaOrcado data={aberturaData || hoje} valor={aberturaValor} onSalvar={salvarAbertura} onClose={() => setEditAbertura(false)} />}
       {editCat && <ModalCategoriasOrcado rows={rows} catMap={catMap} categorias={categorias.filter((c) => c !== SEM_CAT)} onSalvar={salvarCategorias} onClose={() => setEditCat(false)} />}
-      {comp && <ModalComposicao comp={comp} onClose={() => setComp(null)} />}
+      {comp && <ModalComposicao comp={comp} isAdmin={isAdmin} onReagendar={setReagendando} onDesfazer={excluirReagendamento} onClose={() => setComp(null)} />}
       {reagendando && <ModalReagendar titulo={reagendando} hoje={hoje} onSalvar={salvarReagendamento} onClose={() => setReagendando(null)} />}
     </div>
   )
 }
 
 /* ============================ FLUXO Orçado (matriz) ============================ */
-type EvDet = { colKey: string; tipo: Tipo; canal: string; categoria: string; quem: string; date: string; valor: number; numero: string; item: string }
-type CompOrc = { titulo: string; sub: string; total: number; itens: { nome: string; data: string; valor: number; canal: string; numero: string }[] }
+type EvDet = { colKey: string; tipo: Tipo; canal: string; categoria: string; quem: string; date: string; valor: number; numero: string; item: string; t: TituloOrcado }
+type CompItem = { nome: string; data: string; valor: number; canal: string; numero: string; t: TituloOrcado }
+type CompOrc = { titulo: string; sub: string; total: number; itens: CompItem[] }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function FluxoViewOrcado({ f, abertura, onAbrir }: { f: any; abertura: string; onAbrir: (c: CompOrc) => void }) {
   const [aberto, setAberto] = useState<Set<string>>(new Set())
@@ -826,7 +829,7 @@ function FluxoViewOrcado({ f, abertura, onAbrir }: { f: any; abertura: string; o
 
   const abrir = (filtro: (e: EvDet) => boolean, titulo: string, colLabel: string) => {
     const itens = (f.eventos as EvDet[]).filter(filtro)
-      .map((e) => ({ nome: e.quem, data: e.date, valor: e.valor, canal: e.canal, numero: e.numero }))
+      .map((e) => ({ nome: e.quem, data: e.date, valor: e.valor, canal: e.canal, numero: e.numero, t: e.t }))
       .sort((a, b) => a.data.localeCompare(b.data) || b.valor - a.valor)
     onAbrir({ titulo, sub: colLabel, itens, total: itens.reduce((s, i) => s + i.valor, 0) })
   }
@@ -898,7 +901,9 @@ function FluxoViewOrcado({ f, abertura, onAbrir }: { f: any; abertura: string; o
   )
 }
 
-function ModalComposicao({ comp, onClose }: { comp: CompOrc; onClose: () => void }) {
+function ModalComposicao({ comp, isAdmin, onReagendar, onDesfazer, onClose }: {
+  comp: CompOrc; isAdmin: boolean; onReagendar: (t: TituloOrcado) => void; onDesfazer: (chave: string) => void; onClose: () => void
+}) {
   return (
     <Overlay onClose={onClose} wide>
       <div className="flex items-start justify-between gap-3">
@@ -920,16 +925,26 @@ function ModalComposicao({ comp, onClose }: { comp: CompOrc; onClose: () => void
                 <th className="px-3 py-2 text-left font-bold">Canal</th>
                 <th className="px-3 py-2 text-left font-bold">Nº doc.</th>
                 <th className="px-3 py-2 text-right font-bold">Valor</th>
+                {isAdmin && <th className="px-3 py-2 text-right font-bold" />}
               </tr>
             </thead>
             <tbody>
               {comp.itens.map((it, i) => (
                 <tr key={i} className="border-t border-line hover:bg-paper/60">
-                  <td className="px-3 py-1.5 text-ink">{it.nome}</td>
+                  <td className="px-3 py-1.5 text-ink">
+                    {it.nome}
+                    {it.t.reagendado && <span className="ml-1.5 cursor-help rounded bg-amber-100 px-1 text-[10px] font-bold text-amber-800" title={`Reagendado: ${br(it.t.dataNatural)} → ${br(it.t.dataProj)}. Lembre de atualizar o Omie.`}>↻</span>}
+                  </td>
                   <td className="px-3 py-1.5 text-muted">{br(it.data)}</td>
                   <td className="px-3 py-1.5 text-muted">{it.canal}</td>
                   <td className="px-3 py-1.5 text-muted">{it.numero || '—'}</td>
                   <td className="px-3 py-1.5 text-right font-semibold tabular-nums text-ink">{`R$ ${fmt2(it.valor)}`}</td>
+                  {isAdmin && (
+                    <td className="whitespace-nowrap px-3 py-1.5 text-right">
+                      <button onClick={() => onReagendar(it.t)} className="text-[11px] font-semibold text-ink underline hover:opacity-70">reagendar</button>
+                      {it.t.reagendado && <button onClick={() => onDesfazer(it.t.chave)} className="ml-2 text-[11px] font-semibold text-red-700 underline hover:opacity-70">desfazer</button>}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -937,6 +952,7 @@ function ModalComposicao({ comp, onClose }: { comp: CompOrc; onClose: () => void
               <tr className="border-t-2 border-line bg-paper font-bold text-ink">
                 <td className="px-3 py-2" colSpan={4}>Total</td>
                 <td className="px-3 py-2 text-right tabular-nums">{`R$ ${fmt2(comp.total)}`}</td>
+                {isAdmin && <td className="px-3 py-2" />}
               </tr>
             </tfoot>
           </table>
