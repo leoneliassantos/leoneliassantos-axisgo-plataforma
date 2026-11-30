@@ -157,6 +157,29 @@ export const GUIA_CAIXA_PROJETADO_FOODPRO: GuiaUploadProps = {
   },
 }
 
+/* Caixa Orçado (Omie) — Kanudos. Duas bases SEPARADAS: a receber (entradas) e a pagar (saídas). */
+export const GUIA_CAIXA_ORCADO_OMIE: GuiaUploadProps = {
+  title: 'Como atualizar o Fluxo Orçado',
+  subtitle: 'Subindo as bases do Omie — passo a passo',
+  resumo:
+    'São **duas bases separadas**, cada uma no seu botão: **“Contas a Receber”** nas **Entradas** e **“Contas a Pagar”** nas **Saídas**. Cada envio substitui **só o seu lado** — você **nunca precisa juntar** os arquivos.',
+  passos: [
+    { titulo: 'Exporte no Omie — em aberto', texto: 'No Omie, exporte para **Excel** o relatório de **Contas a Receber em aberto** e, separadamente, o de **Contas a Pagar em aberto**.' },
+    { titulo: 'Suba as Entradas', texto: 'Clique no botão verde **“↑ Entradas (A Receber)”** e escolha o arquivo de **Contas a Receber** (`.xlsx` ou `.xls`).' },
+    { titulo: 'Suba as Saídas', texto: 'Clique no botão vermelho **“↑ Saídas (A Pagar)”** e escolha o arquivo de **Contas a Pagar**.' },
+    { titulo: 'Confira a confirmação verde', texto: 'A cada envio aparece um aviso verde com a **quantidade de títulos** e o **total em aberto**. Confira se bate com o Omie.' },
+    { titulo: 'Defina o saldo de abertura', texto: 'Em **“Saldo de abertura”**, informe o saldo de caixa de partida e a data. A projeção corre dessa data em diante; o que venceu antes fica em **“Atrasado”**.' },
+  ],
+  aviso: {
+    titulo: 'Pode ficar tranquilo',
+    itens: [
+      'Subir **Entradas não mexe** nas Saídas (e vice-versa).',
+      'Re-subir o mesmo lado **não duplica** — substitui o lado inteiro.',
+      'As **reclassificações de categoria** (de-para) e o **saldo de abertura** são preservados.',
+    ],
+  },
+}
+
 export const GUIA_VENDAS: GuiaUploadProps = {
   title: 'Como atualizar Vendas',
   subtitle: 'Subindo Olist (Excel) ou Foodpro (PDF) — passo a passo',
