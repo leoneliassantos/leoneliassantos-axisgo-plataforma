@@ -197,19 +197,56 @@ async function parseOmieFile(file: File, tipo: Tipo): Promise<OmieRow[]> {
 
 /* linha do título já no formato de tela (lida do banco ou do parser). */
 interface TituloOrcado extends OmieRow {
-  categoria: string   // resolvida pelo de-para (saídas); '' nas entradas
-  dataProj: string    // previsão (ou vencimento se faltar) — eixo da projeção
+  categoria: string     // resolvida pelo de-para (saídas); '' nas entradas
+  dataProj: string      // data da projeção: previsão reagendada → previsão → vencimento
+  dataNatural: string   // data original do Omie (previsão||vencimento), antes de reagendar
+  chave: string         // chave de negócio estável (casa com reagendamentos entre re-uploads)
+  reagendado: boolean   // true = a data foi movida manualmente pelo admin
+}
+
+/* Chave de negócio ESTÁVEL de um título do Omie — computada IDÊNTICA aqui e no
+ * banco (ver fin-orcado-reagendamento.sql). Permite reconhecer o mesmo título
+ * depois de um re-upload (que apaga/recria a base). Risco de empate: títulos que
+ * compartilham tipo+cnpj+documento+numero+parcela caem na mesma chave e são
+ * reagendados juntos — ver nota no relatório. */
+function chaveNegocio(tipo: Tipo, cnpj: string, documento: string, numero: string, parcela: string): string {
+  const t = (s: string) => (s || '').trim()
+  return [tipo, t(cnpj).toLowerCase(), t(documento), t(numero), t(parcela)].join('|')
+}
+
+/* Reagendamento manual (admin) — persiste a data nova de um título. */
+interface Reagendamento {
+  chave: string
+  tipo: Tipo
+  razaoSocial: string
+  documento: string
+  numero: string
+  parcela: string
+  valor: number
+  dataOriginal: string
+  dataNova: string
+  motivo: string
+  usuario: string
+  criadoEm: string
+  aplicado: boolean   // persistido (reconciliação do banco); a tela recalcula "ao vivo" na carga
 }
 
 function resolverCategoria(categoriaOmie: string, catMap: Record<string, string>): string {
   const destino = (catMap[categoriaOmie] || '').trim()
   return destino || categoriaOmie || SEM_CAT
 }
-function montarTitulo(r: OmieRow, catMap: Record<string, string>): TituloOrcado {
+function montarTitulo(r: OmieRow, catMap: Record<string, string>, reagMap?: Map<string, Reagendamento>): TituloOrcado {
+  const dataNatural = r.previsao || r.vencimento
+  const chave = chaveNegocio(r.tipo, r.cnpj, r.documento, r.numero, r.parcela)
+  const reag = reagMap?.get(chave)
   return {
     ...r,
     categoria: r.tipo === 'saida' ? resolverCategoria(r.categoriaOmie, catMap) : '',
-    dataProj: r.previsao || r.vencimento,
+    dataNatural,
+    chave,
+    reagendado: !!reag,
+    // reagendado → usa a data nova (sai de Atrasado se for futura); senão a data natural.
+    dataProj: reag ? reag.dataNova : dataNatural,
   }
 }
 function payloadDe(r: OmieRow) {
@@ -337,7 +374,7 @@ function Info({ tip }: { tip: string }) {
  *  ORÇADO — contas a pagar/receber em aberto (Omie). Vencimento/Previsão
  *  antes da data de abertura vira "Atrasado" (só visual, fora do saldo).
  * ================================================================== */
-type ViewOrc = 'fluxo' | 'indicadores' | 'titulos'
+type ViewOrc = 'fluxo' | 'indicadores' | 'titulos' | 'reagendados'
 
 function addMesesISO(iso: string, n: number): string {
   const [y, m, d] = iso.split('-').map(Number)
@@ -353,6 +390,7 @@ function OrcadoView() {
   const horizontePadrao = useMemo(() => addMesesISO(hoje, 6), [hoje])
 
   const [rows, setRows] = useState<TituloOrcado[]>([])
+  const [reagendamentos, setReagendamentos] = useState<Reagendamento[]>([])
   const [catMap, setCatMap] = useState<Record<string, string>>({})
   const [aberturaValor, setAberturaValor] = useState(0)
   const [aberturaData, setAberturaData] = useState('')
@@ -373,6 +411,7 @@ function OrcadoView() {
   const [editAbertura, setEditAbertura] = useState(false)
   const [filtrosAbertos, setFiltrosAbertos] = useState(true)
   const [comp, setComp] = useState<CompOrc | null>(null)
+  const [reagendando, setReagendando] = useState<TituloOrcado | null>(null)
 
   useEffect(() => { setDe((prev) => prev || hoje) }, [hoje])
   useEffect(() => { setAte((prev) => prev || horizontePadrao) }, [horizontePadrao])
@@ -396,6 +435,30 @@ function OrcadoView() {
       setAberturaValor(Number(a.saldo) || 0)
       if (a.data_base) setAberturaData((a.data_base ?? '').slice(0, 10))
     }
+
+    // Reagendamentos manuais (sobrescrevem a data de projeção, casando pela chave de negócio).
+    const reagMap = new Map<string, Reagendamento>()
+    const reagLista: Reagendamento[] = []
+    const rreag = await supabase.from('fin_orcado_reagendamentos').select('*')
+    if (!rreag.error && rreag.data) {
+      type R = {
+        chave: string; tipo: string | null; razao_social: string | null; documento: string | null; numero: string | null
+        parcela: string | null; valor: number | string | null; data_original: string | null; data_nova: string | null
+        motivo: string | null; usuario: string | null; criado_em: string | null; aplicado: boolean | null
+      }
+      for (const x of rreag.data as R[]) {
+        const r: Reagendamento = {
+          chave: x.chave, tipo: (x.tipo ?? '') === 'entrada' ? 'entrada' : 'saida',
+          razaoSocial: (x.razao_social ?? '').toString(), documento: (x.documento ?? '').toString(),
+          numero: (x.numero ?? '').toString(), parcela: (x.parcela ?? '').toString(),
+          valor: Math.abs(Number(x.valor) || 0), dataOriginal: (x.data_original ?? '').toString().slice(0, 10),
+          dataNova: (x.data_nova ?? '').toString().slice(0, 10), motivo: (x.motivo ?? '').toString(),
+          usuario: (x.usuario ?? '').toString(), criadoEm: (x.criado_em ?? '').toString(), aplicado: !!x.aplicado,
+        }
+        reagMap.set(r.chave, r); reagLista.push(r)
+      }
+    }
+    setReagendamentos(reagLista)
 
     type L = {
       tipo: string | null; previsao: string | null; vencimento: string | null; emissao: string | null
@@ -432,9 +495,16 @@ function OrcadoView() {
       valorConta: Number(r.valor_conta) || 0,
       valorLiquido: Number(r.valor_liquido) || 0,
       valor: Math.abs(Number(r.valor_aberto) || 0),
-    }, cm))
+    }, cm, reagMap))
     setRows(mapped)
     setLoading(false)
+  }, [mode])
+
+  // Reconcilia com o Omie: marca aplicado=true os reagendamentos cuja data nova já
+  // bateu com a previsão atual do título (ou seja, o Omie já foi atualizado). Idempotente.
+  const reconciliar = useCallback(async () => {
+    if (mode !== 'supabase' || !supabase) return
+    await supabase.rpc('fin_orcado_reconciliar')
   }, [mode])
 
   useEffect(() => { carregar() }, [carregar])
@@ -448,12 +518,12 @@ function OrcadoView() {
   }, [rows])
 
   /* ============ FLUXO: matriz (linhas = contas, colunas = Atrasado + períodos) ============ *
-   * Eventos = títulos em aberto, posicionados pela PREVISÃO (ou vencimento se faltar).
-   * Data < data de abertura entra no bucket "Atrasado" (só visual, fora do saldo). */
+   * Eventos = títulos em aberto, posicionados pela PREVISÃO (reagendada, ou vencimento se
+   * faltar). CORTE vencido × orçado = HOJE (dinâmico): data < hoje entra no bucket "Atrasado"
+   * (só visual, fora do saldo). O saldo de abertura (valor) ainda seeda o saldo corrido. */
   const fluxo = useMemo(() => {
     const horizonte = ate || horizontePadrao
-    const abertura = aberturaData || hoje
-    const deFiltro = de || abertura
+    const deFiltro = de || hoje
     type Ev = { date: string; valor: number; tipo: Tipo; canal: string; quem: string; categoria: string; atrasado: boolean; numero: string; item: string }
     const eventos: Ev[] = []
     for (const r of rows) {
@@ -463,7 +533,7 @@ function OrcadoView() {
       if (!date) continue
       eventos.push({
         date, valor: r.valor, tipo: r.tipo, canal, quem: r.participante || '(sem nome)',
-        categoria: r.tipo === 'saida' ? (r.categoria || SEM_CAT) : '', atrasado: date < abertura,
+        categoria: r.tipo === 'saida' ? (r.categoria || SEM_CAT) : '', atrasado: date < hoje,
         numero: r.numero || r.documento || '', item: r.parcela || '',
       })
     }
@@ -516,7 +586,10 @@ function OrcadoView() {
     }
     const eventosDet = dentro.map((e) => ({ colKey: bucketKey(e), tipo: e.tipo, canal: e.canal, categoria: e.categoria || SEM_CAT, quem: e.quem, date: e.date, valor: e.valor, numero: e.numero, item: e.item }))
     return { cols, entradaRows, despesaRows, totalEntradas, totalSaidas, fluxoOp, saldoInicial, saldoFinal, eventos: eventosDet }
-  }, [rows, de, ate, horizontePadrao, gran, origemOk, selCat, aberturaValor, aberturaData, hoje])
+  }, [rows, de, ate, horizontePadrao, gran, origemOk, selCat, aberturaValor, hoje])
+
+  // Mapa chave→reagendamento (para re-montar linhas em memória sem perder o reagendado).
+  const reagMapState = useMemo(() => new Map(reagendamentos.map((r) => [r.chave, r])), [reagendamentos])
 
   const kpis = useMemo(() => {
     const atrasadoRec = fluxo.entradaRows.reduce((s, r) => s + (r.vals['__atrasado__'] || 0), 0)
@@ -556,12 +629,13 @@ function OrcadoView() {
         const payload = novo.map(payloadDe)
         const { error } = await supabase.rpc('fin_orcado_replace', { p_tipo: tipo, p_rows: payload })
         if (error) throw new Error(error.message)
+        await reconciliar()   // Omie pode ter aplicado reagendamentos → atualiza o status antes de recarregar.
         await carregar()
       } else {
         // modo demo: substitui só o tipo em memória
         setRows((prev) => [
           ...prev.filter((r) => r.tipo !== tipo),
-          ...novo.map((r) => montarTitulo(r, catMap)),
+          ...novo.map((r) => montarTitulo(r, catMap, reagMapState)),
         ])
       }
       setAviso(`${titulo} atualizadas: ${novo.length} títulos (R$ ${fmt2(total)} em aberto).`)
@@ -593,10 +667,58 @@ function OrcadoView() {
     const cm = { ...catMap }
     for (const l of linhas) cm[l.categoria_omie] = l.categoria
     setCatMap(cm)
-    setRows((prev) => prev.map((r) => montarTitulo(r, cm)))
+    setRows((prev) => prev.map((r) => montarTitulo(r, cm, reagMapState)))
     setEditCat(false)
     setAviso('Categorias salvas.')
   }
+
+  /* ---------- reagendamento (admin) ---------- */
+  async function salvarReagendamento(t: TituloOrcado, dataNova: string, motivo: string) {
+    if (!dataNova) { setErro('Informe a nova data da projeção.'); return }
+    if (mode === 'supabase' && supabase) {
+      const { error } = await supabase.rpc('fin_orcado_reagendar', {
+        p_chave: t.chave, p_tipo: t.tipo, p_razao: t.participante, p_documento: t.documento,
+        p_numero: t.numero, p_parcela: t.parcela, p_valor: t.valor,
+        p_data_original: t.dataNatural || null, p_data_nova: dataNova, p_motivo: motivo || null,
+      })
+      if (error) { setErro(`Não consegui reagendar: ${error.message}`); return }
+      await carregar()
+    } else {
+      const reag: Reagendamento = {
+        chave: t.chave, tipo: t.tipo, razaoSocial: t.participante, documento: t.documento, numero: t.numero,
+        parcela: t.parcela, valor: t.valor, dataOriginal: t.dataNatural, dataNova, motivo,
+        usuario: user?.email ?? '—', criadoEm: hojeISO(), aplicado: false,
+      }
+      const lista = [...reagendamentos.filter((x) => x.chave !== t.chave), reag]
+      setReagendamentos(lista)
+      const m = new Map(lista.map((x) => [x.chave, x]))
+      setRows((prev) => prev.map((r) => montarTitulo(r, catMap, m)))
+    }
+    setReagendando(null)
+    setAviso(`Título reagendado para ${br(dataNova)}. Lembre de atualizar o Omie e reenviar a base.`)
+  }
+
+  async function excluirReagendamento(chave: string) {
+    if (!window.confirm('Desfazer este reagendamento? O título volta para a data original do Omie.')) return
+    if (mode === 'supabase' && supabase) {
+      const { error } = await supabase.rpc('fin_orcado_reagendar_delete', { p_chave: chave })
+      if (error) { setErro(`Não consegui desfazer: ${error.message}`); return }
+      await carregar()
+    } else {
+      const lista = reagendamentos.filter((x) => x.chave !== chave)
+      setReagendamentos(lista)
+      const m = new Map(lista.map((x) => [x.chave, x]))
+      setRows((prev) => prev.map((r) => montarTitulo(r, catMap, m)))
+    }
+    setAviso('Reagendamento desfeito.')
+  }
+
+  // Status "ao vivo" (Aplicado = o Omie já está com a data nova; recalculado em toda carga,
+  // independente do flag persistido). Evita escrita no banco por usuário não-admin na carga.
+  const reagComStatus = useMemo(() => reagendamentos.map((r) => ({
+    ...r,
+    aplicadoLive: rows.some((t) => t.chave === r.chave && t.dataNatural === r.dataNova),
+  })).sort((a, b) => b.criadoEm.localeCompare(a.criadoEm)), [reagendamentos, rows])
 
   const vazio = !loading && rows.length === 0
 
@@ -606,7 +728,10 @@ function OrcadoView() {
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         {filtrosAbertos ? (
-          <Toggle valor={view} set={setView} ops={[['fluxo', 'Fluxo Orçado'], ['indicadores', 'Indicadores'], ['titulos', 'Títulos']]} />
+          <Toggle valor={view} set={setView} ops={[
+            ['fluxo', 'Fluxo Orçado'], ['indicadores', 'Indicadores'], ['titulos', 'Títulos'],
+            ...(isAdmin ? [['reagendados', `Reagendados${reagendamentos.length ? ` (${reagendamentos.length})` : ''}`] as [ViewOrc, string]] : []),
+          ]} />
         ) : (
           <span className="text-sm font-semibold text-ink">Fluxo de Caixa Orçado</span>
         )}
@@ -665,22 +790,25 @@ function OrcadoView() {
       ) : view === 'fluxo' ? (
         <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Kpi lbl="Atrasado a receber" valor={reais(kpis.atrasadoRec)} cor={COR_IN} tip="Entradas vencidas antes da data do saldo de abertura, ainda não recebidas. Ficam isoladas, não entram no saldo." />
-            <Kpi lbl="Atrasado a pagar" valor={reais(kpis.atrasadoPag)} cor={COR_OUT} tip="Saídas vencidas antes da data do saldo de abertura, ainda não pagas. Ficam isoladas, não entram no saldo." />
-            <Kpi lbl="A receber (até o horizonte)" valor={reais(kpis.futEntradas)} cor={COR_IN} tip="Soma de entradas projetadas da data do saldo de abertura até o horizonte (não inclui o Atrasado)." />
-            <Kpi lbl="A pagar (até o horizonte)" valor={reais(kpis.futSaidas)} cor={COR_OUT} tip="Soma de saídas projetadas da data do saldo de abertura até o horizonte (não inclui o Atrasado)." />
+            <Kpi lbl="Atrasado a receber" valor={reais(kpis.atrasadoRec)} cor={COR_IN} tip="Entradas vencidas (previsão antes de hoje), ainda em aberto. Ficam isoladas, não entram no saldo." />
+            <Kpi lbl="Atrasado a pagar" valor={reais(kpis.atrasadoPag)} cor={COR_OUT} tip="Saídas vencidas (previsão antes de hoje), ainda em aberto. Ficam isoladas, não entram no saldo." />
+            <Kpi lbl="A receber (até o horizonte)" valor={reais(kpis.futEntradas)} cor={COR_IN} tip="Soma de entradas projetadas de hoje até o horizonte (não inclui o Atrasado)." />
+            <Kpi lbl="A pagar (até o horizonte)" valor={reais(kpis.futSaidas)} cor={COR_OUT} tip="Soma de saídas projetadas de hoje até o horizonte (não inclui o Atrasado)." />
           </div>
           <FluxoViewOrcado f={fluxo} abertura={aberturaData || hoje} onAbrir={setComp} />
         </>
       ) : view === 'indicadores' ? (
         <IndicadoresOrcado f={fluxo} />
+      ) : view === 'reagendados' ? (
+        <ReagendadosView itens={reagComStatus} onDesfazer={excluirReagendamento} onErro={setErro} onOk={setAviso} />
       ) : (
-        <TitulosViewOrcado rows={titulosFiltrados} hoje={hoje} categorias={categorias} selCat={selCat} setSelCat={setSelCat} />
+        <TitulosViewOrcado rows={titulosFiltrados} hoje={hoje} categorias={categorias} selCat={selCat} setSelCat={setSelCat} isAdmin={isAdmin} onReagendar={setReagendando} onDesfazer={excluirReagendamento} />
       )}
 
       {editAbertura && <ModalAberturaOrcado data={aberturaData || hoje} valor={aberturaValor} onSalvar={salvarAbertura} onClose={() => setEditAbertura(false)} />}
       {editCat && <ModalCategoriasOrcado rows={rows} catMap={catMap} categorias={categorias.filter((c) => c !== SEM_CAT)} onSalvar={salvarCategorias} onClose={() => setEditCat(false)} />}
       {comp && <ModalComposicao comp={comp} onClose={() => setComp(null)} />}
+      {reagendando && <ModalReagendar titulo={reagendando} hoje={hoje} onSalvar={salvarReagendamento} onClose={() => setReagendando(null)} />}
     </div>
   )
 }
@@ -708,9 +836,9 @@ function FluxoViewOrcado({ f, abertura, onAbrir }: { f: any; abertura: string; o
   return (
     <div className="rounded-xl border border-line bg-surface shadow-card">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-line px-4 py-2 text-[11px] text-muted">
-        <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: '#fef3c7', border: '1px solid #fcd34d' }} /><b style={{ color: '#92400e' }}>Atrasado</b> — vencido antes de {br(abertura)}, ainda não pago/recebido. Só para visualizar; não entra no saldo.</span>
-        <span className="inline-flex items-center gap-1.5">Saldo inicial em <b className="text-ink">{br(abertura)}</b>.</span>
-        <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: '#fff', border: '1px solid #d9cfc4' }} /><b className="text-ink">Demais colunas</b> — projeção pela previsão (títulos do Omie em aberto).</span>
+        <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: '#fef3c7', border: '1px solid #fcd34d' }} /><b style={{ color: '#92400e' }}>Atrasado</b> — vencido (previsão antes de hoje), ainda em aberto. Só para visualizar; não entra no saldo.</span>
+        <span className="inline-flex items-center gap-1.5">Saldo inicial = saldo de abertura (<b className="text-ink">{br(abertura)}</b>).</span>
+        <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: '#fff', border: '1px solid #d9cfc4' }} /><b className="text-ink">Demais colunas</b> — projeção pela previsão (títulos do Omie em aberto, com reagendamentos aplicados).</span>
       </div>
       <div className="overflow-x-auto">
       <table className="w-auto border-collapse text-[12.5px]">
@@ -1027,8 +1155,9 @@ function DonutDespesas({ itens }: { itens: { nome: string; valor: number }[] }) 
 }
 
 /* ============================ TÍTULOS Orçado (lista) ============================ */
-function TitulosViewOrcado({ rows, hoje, categorias, selCat, setSelCat }: {
+function TitulosViewOrcado({ rows, hoje, categorias, selCat, setSelCat, isAdmin, onReagendar, onDesfazer }: {
   rows: TituloOrcado[]; hoje: string; categorias: string[]; selCat: Set<string> | null; setSelCat: (s: Set<string> | null) => void
+  isAdmin: boolean; onReagendar: (t: TituloOrcado) => void; onDesfazer: (chave: string) => void
 }) {
   const LIM = 800
   const totais = useMemo(() => {
@@ -1057,6 +1186,7 @@ function TitulosViewOrcado({ rows, hoje, categorias, selCat, setSelCat }: {
               <th className="px-3 py-2 text-right font-semibold">Previsão</th>
               <th className="px-3 py-2 text-right font-semibold">Valor</th>
               <th className="px-3 py-2 text-center font-semibold">Situação</th>
+              {isAdmin && <th className="px-3 py-2 text-right font-semibold" />}
             </tr>
           </thead>
           <tbody className="tabular-nums">
@@ -1069,15 +1199,24 @@ function TitulosViewOrcado({ rows, hoje, categorias, selCat, setSelCat }: {
                   <td className="px-3 py-1.5 max-w-[220px] truncate text-ink" title={r.participante}>{r.participante || '—'}</td>
                   <td className="px-3 py-1.5 text-muted">{r.numero || r.documento || '—'}{r.parcela && r.parcela !== '001/001' ? ` (${r.parcela})` : ''}</td>
                   <td className="px-3 py-1.5"><span className={ent ? 'text-muted' : r.categoria ? 'text-ink' : 'text-muted'}>{ent ? '—' : (r.categoria || SEM_CAT)}</span></td>
-                  <td className="px-3 py-1.5 text-right text-ink">{br(r.dataProj)}</td>
+                  <td className="px-3 py-1.5 text-right text-ink">
+                    {br(r.dataProj)}
+                    {r.reagendado && <span className="ml-1.5 cursor-help rounded bg-amber-100 px-1 text-[10px] font-bold text-amber-800" title={`Reagendado: ${br(r.dataNatural)} → ${br(r.dataProj)}. Lembre de atualizar o Omie.`}>↻</span>}
+                  </td>
                   <td className="px-3 py-1.5 text-right font-semibold" style={{ color: ent ? COR_IN : COR_OUT }}>{ent ? '' : '−'}{fmt2(r.valor)}</td>
                   <td className="px-3 py-1.5 text-center">
                     <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={atrasado ? { background: '#fef3c7', color: '#92400e' } : { background: '#dbeafe', color: '#1e40af' }}>{atrasado ? 'Atrasado' : 'A vencer'}</span>
                   </td>
+                  {isAdmin && (
+                    <td className="whitespace-nowrap px-3 py-1.5 text-right">
+                      <button onClick={() => onReagendar(r)} className="text-[11px] font-semibold text-ink underline hover:opacity-70">reagendar</button>
+                      {r.reagendado && <button onClick={() => onDesfazer(r.chave)} className="ml-2 text-[11px] font-semibold text-red-700 underline hover:opacity-70">desfazer</button>}
+                    </td>
+                  )}
                 </tr>
               )
             })}
-            {rows.length === 0 && <tr><td colSpan={7} className="px-3 py-8 text-center text-muted">Nenhum título com esses filtros.</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={isAdmin ? 8 : 7} className="px-3 py-8 text-center text-muted">Nenhum título com esses filtros.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -1085,6 +1224,122 @@ function TitulosViewOrcado({ rows, hoje, categorias, selCat, setSelCat }: {
         <p className="text-center text-[12px] text-muted">Mostrando os primeiros {LIM} de {fmt0(rows.length)} títulos.</p>
       )}
     </div>
+  )
+}
+
+/* ============================ REAGENDADOS (relatório p/ atualizar o Omie) ============================ */
+type ReagStatus = Reagendamento & { aplicadoLive: boolean }
+function ReagendadosView({ itens, onDesfazer, onErro, onOk }: {
+  itens: ReagStatus[]; onDesfazer: (chave: string) => void; onErro: (s: string | null) => void; onOk: (s: string | null) => void
+}) {
+  const total = useMemo(() => itens.reduce((s, r) => s + r.valor, 0), [itens])
+  const pendentes = useMemo(() => itens.filter((r) => !r.aplicadoLive).length, [itens])
+
+  async function copiar() {
+    const head = ['Tipo', 'Fornecedor/Cliente', 'Documento', 'Parcela', 'Valor', 'Data original', 'Data nova', 'Motivo', 'Alterado por', 'Em', 'Status']
+    const linhas = itens.map((r) => [
+      r.tipo === 'entrada' ? 'Entrada' : 'Saída', r.razaoSocial, r.documento || r.numero, r.parcela,
+      fmt2(r.valor), br(r.dataOriginal), br(r.dataNova), r.motivo, r.usuario,
+      (r.criadoEm || '').slice(0, 10).split('-').reverse().join('/'), r.aplicadoLive ? 'Aplicado no Omie' : 'Pendente no Omie',
+    ])
+    const tsv = [head, ...linhas].map((l) => l.join('\t')).join('\n')
+    try {
+      await navigator.clipboard.writeText(tsv)
+      onOk('Relatório copiado — cole numa planilha para atualizar o Omie.')
+    } catch {
+      onErro('Não consegui copiar automaticamente. Selecione a tabela manualmente.')
+    }
+  }
+
+  if (!itens.length) return (
+    <div className="grid place-items-center gap-2 rounded-2xl border border-dashed border-line bg-surface/60 px-6 py-16 text-center">
+      <p className="font-serif text-lg text-ink">Nenhum título reagendado.</p>
+      <p className="max-w-md text-sm text-muted">Na aba <b>Títulos</b>, use <b>“reagendar”</b> para mover a data de um título. Os reagendamentos aparecem aqui para você atualizar o Omie.</p>
+    </div>
+  )
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex gap-4 text-[12px]">
+          <span className="text-muted">Reagendados: <b className="text-ink">{fmt0(itens.length)}</b></span>
+          <span className="text-muted">Pendentes no Omie: <b style={{ color: '#92400e' }}>{fmt0(pendentes)}</b></span>
+          <span className="text-muted">Total: <b className="text-ink">{reais(total)}</b></span>
+        </div>
+        <button onClick={copiar} className="ml-auto rounded-lg border border-line bg-surface px-3 py-1.5 text-[12px] font-bold text-ink transition hover:bg-paper" title="Copiar como tabela (TSV) para colar numa planilha e atualizar o Omie.">
+          Copiar / Exportar
+        </button>
+      </div>
+      <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-card">
+        <table className="w-full text-left text-[12px]">
+          <thead>
+            <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
+              <th className="px-3 py-2 font-semibold">Tipo</th>
+              <th className="px-3 py-2 font-semibold">Fornecedor/Cliente</th>
+              <th className="px-3 py-2 font-semibold">Documento</th>
+              <th className="px-3 py-2 text-right font-semibold">Valor</th>
+              <th className="px-3 py-2 text-right font-semibold">Data original</th>
+              <th className="px-3 py-2 text-right font-semibold">Data nova</th>
+              <th className="px-3 py-2 font-semibold">Alterado por</th>
+              <th className="px-3 py-2 text-right font-semibold">Em</th>
+              <th className="px-3 py-2 text-center font-semibold">Status</th>
+              <th className="px-3 py-2 font-semibold" />
+            </tr>
+          </thead>
+          <tbody className="tabular-nums">
+            {itens.map((r) => (
+              <tr key={r.chave} className="border-b border-line/60 last:border-0 hover:bg-paper/50">
+                <td className="px-3 py-1.5" style={{ color: r.tipo === 'entrada' ? COR_IN : COR_OUT }}>{r.tipo === 'entrada' ? 'Entrada' : 'Saída'}</td>
+                <td className="px-3 py-1.5 max-w-[220px] truncate text-ink" title={`${r.razaoSocial}${r.motivo ? `\nMotivo: ${r.motivo}` : ''}`}>{r.razaoSocial || '—'}</td>
+                <td className="px-3 py-1.5 text-muted">{r.documento || r.numero || '—'}{r.parcela && r.parcela !== '001/001' ? ` (${r.parcela})` : ''}</td>
+                <td className="px-3 py-1.5 text-right font-semibold text-ink">{fmt2(r.valor)}</td>
+                <td className="px-3 py-1.5 text-right text-muted">{br(r.dataOriginal)}</td>
+                <td className="px-3 py-1.5 text-right font-semibold text-ink">{br(r.dataNova)}</td>
+                <td className="px-3 py-1.5 max-w-[160px] truncate text-muted" title={r.usuario}>{r.usuario || '—'}</td>
+                <td className="px-3 py-1.5 text-right text-muted">{(r.criadoEm || '').slice(0, 10).split('-').reverse().join('/') || '—'}</td>
+                <td className="px-3 py-1.5 text-center">
+                  <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={r.aplicadoLive ? { background: '#dcfce7', color: '#166534' } : { background: '#fef3c7', color: '#92400e' }}>{r.aplicadoLive ? 'Aplicado no Omie' : 'Pendente no Omie'}</span>
+                </td>
+                <td className="whitespace-nowrap px-3 py-1.5 text-right">
+                  <button onClick={() => onDesfazer(r.chave)} className="text-[11px] font-semibold text-red-700 underline hover:opacity-70">desfazer</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-[11px] text-muted">
+        <b>Pendente no Omie</b> = você mudou a data aqui, mas o Omie ainda tem a data antiga. Depois de atualizar o Omie e reenviar a base, vira <b>Aplicado</b> automaticamente.
+      </p>
+    </div>
+  )
+}
+
+function ModalReagendar({ titulo, hoje, onSalvar, onClose }: { titulo: TituloOrcado; hoje: string; onSalvar: (t: TituloOrcado, dataNova: string, motivo: string) => void; onClose: () => void }) {
+  const [data, setData] = useState(titulo.dataProj || hoje)
+  const [motivo, setMotivo] = useState('')
+  const ent = titulo.tipo === 'entrada'
+  return (
+    <Overlay onClose={onClose}>
+      <h3 className="text-[15px] font-bold text-ink">Reagendar título</h3>
+      <p className="mt-1 text-[12px] text-muted">Move a data de projeção deste título. Ele sai de “Atrasado” se a nova data for futura e entra no relatório de <b>Reagendados</b> para você atualizar o Omie depois.</p>
+      <div className="mt-3 rounded-lg border border-line bg-paper/40 p-3 text-[12px]">
+        <div className="flex justify-between gap-3"><span className="text-muted">Participante</span><b className="truncate text-ink" title={titulo.participante}>{titulo.participante || '—'}</b></div>
+        <div className="mt-1 flex justify-between gap-3"><span className="text-muted">Documento</span><span className="text-ink">{titulo.numero || titulo.documento || '—'}{titulo.parcela ? ` (${titulo.parcela})` : ''}</span></div>
+        <div className="mt-1 flex justify-between gap-3"><span className="text-muted">Valor</span><b style={{ color: ent ? COR_IN : COR_OUT }}>{ent ? '' : '−'}{reais(titulo.valor)}</b></div>
+        <div className="mt-1 flex justify-between gap-3"><span className="text-muted">Data original (Omie)</span><span className="text-ink">{br(titulo.dataNatural)}</span></div>
+      </div>
+      <label className="mt-4 block text-[12px] font-semibold text-ink">Nova data da projeção
+        <input type="date" value={data} onChange={(e) => setData(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-white px-2 py-1.5 text-[13px] text-ink outline-none focus:border-ink/40" />
+      </label>
+      <label className="mt-3 block text-[12px] font-semibold text-ink">Motivo (opcional)
+        <input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: negociado novo vencimento com o fornecedor" className="mt-1 w-full rounded-md border border-line bg-white px-2 py-1.5 text-[13px] text-ink outline-none focus:border-ink/40" />
+      </label>
+      <div className="mt-5 flex justify-end gap-2">
+        <button onClick={onClose} className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-semibold text-muted hover:bg-paper">Cancelar</button>
+        <button onClick={() => onSalvar(titulo, data, motivo)} className="rounded-lg bg-ink px-4 py-1.5 text-[12px] font-bold text-white hover:brightness-125">Reagendar</button>
+      </div>
+    </Overlay>
   )
 }
 
