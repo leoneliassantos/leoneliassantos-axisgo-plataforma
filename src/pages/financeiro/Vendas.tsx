@@ -573,15 +573,7 @@ export function Vendas() {
       ['TOTAL', Math.round(m.faturamento), m.pedidos, m.itens],
     ],
   })
-  const detCanal = (): Detalhe => ({
-    titulo: 'Faturamento por canal', arquivo: 'Vendas - Por canal.xlsx',
-    colunas: [{ label: 'Canal (Origem)', tipo: 'texto' }, { label: 'Faturamento (R$)', tipo: 'num' }, { label: '% do total', tipo: 'pct' }],
-    linhas: [
-      ...m.porCanal.map((x) => [x.nome, Math.round(x.valor), m.faturamento ? Math.round((x.valor / m.faturamento) * 100) : 0] as (string | number)[]),
-      ['TOTAL', Math.round(m.faturamento), 100],
-    ],
-  })
-  const detRank = (base: { nome: string; valor: number; qtd: number }[], titulo: string, arq: string, rot: string): Detalhe => ({
+  const detRank =(base: { nome: string; valor: number; qtd: number }[], titulo: string, arq: string, rot: string): Detalhe => ({
     titulo, arquivo: arq,
     colunas: [{ label: rot, tipo: 'texto' }, { label: 'Faturamento (R$)', tipo: 'num' }, { label: 'Qtd', tipo: 'num' }, { label: '% do total', tipo: 'pct' }],
     linhas: [
@@ -726,10 +718,11 @@ export function Vendas() {
             <Kpi cor={GRAD[4]} lbl="SKUs ativos" valor={fmt0(m.skusAtivos)} foot="Códigos com venda" tip="Quantidade de SKUs diferentes que tiveram venda no período/canal filtrado." />
           </div>
 
-          {/* Gráficos — 2 linhas que preenchem a altura */}
+          {/* Gráficos — "Faturamento no tempo" ocupa a linha de cima inteira;
+              "Top" e "Concentração" ficam lado a lado embaixo. */}
           <div className="grid min-h-0 flex-1 grid-cols-12 grid-rows-2 gap-2">
             <Tile
-              className="col-span-12 lg:col-span-5 lg:row-span-2"
+              className="col-span-12"
               titulo="Faturamento no tempo"
               tip="Evolução do faturamento por dia, semana ou mês (escolha em “Ver por”). A linha tracejada mostra o mesmo período do ano anterior, para comparar a performance."
               sub={serieAnt.length ? `Comparando com ${brd(dataDeAnt)} a ${brd(dataAteAnt)} (ano anterior)` : undefined}
@@ -738,17 +731,13 @@ export function Vendas() {
               <AreaFat serie={m.serie} serieAnt={serieAnt} />
             </Tile>
 
-            <Tile className="col-span-12 lg:col-span-4" titulo={`Top ${rankRot}s`} tip="O que mais fatura no período/canal. Alterne entre Categoria (agrupa itens semelhantes), Produto e SKU no botão." onDetalhes={() => setDetalhe(detRank(rank, `Top ${rankUnid}`, `Vendas - Top ${rankPor}.xlsx`, rankRot))}
+            <Tile className="col-span-12 lg:col-span-6" titulo={`Top ${rankRot}s`} tip="O que mais fatura no período/canal. Alterne entre Categoria (agrupa itens semelhantes), Produto e SKU no botão." onDetalhes={() => setDetalhe(detRank(rank, `Top ${rankUnid}`, `Vendas - Top ${rankPor}.xlsx`, rankRot))}
               acao={<Toggle valor={rankPor} set={setRankPor} ops={[['categoria', 'Categoria'], ['produto', 'Produto'], ['sku', 'SKU']]} />}
             >
               <BarrasH itens={rank.slice(0, 6)} total={m.faturamento} />
             </Tile>
 
-            <Tile className="col-span-12 lg:col-span-3 lg:row-span-2" titulo="Faturamento por canal" tip="Participação de cada canal de venda (Origem). Hoje só Olist; pronto para Shopee, Mercado Livre, TikTok, etc." onDetalhes={() => setDetalhe(detCanal())}>
-              <Donut itens={m.porCanal} total={m.faturamento} />
-            </Tile>
-
-            <Tile className="col-span-12 lg:col-span-4" titulo="Concentração (Pareto)" sub={conc80} tip="Mostra quantos itens concentram o faturamento: a linha acumulada mostra que poucos respondem pela maior parte das vendas. Segue a dimensão escolhida em “Top” (Categoria, Produto ou SKU)." onDetalhes={() => setDetalhe(detRank(rank, `Concentração por ${rankRot.toLowerCase()}`, 'Vendas - Concentracao.xlsx', rankRot))}>
+            <Tile className="col-span-12 lg:col-span-6" titulo="Concentração (Pareto)" sub={conc80} tip="Mostra quantos itens concentram o faturamento: a linha acumulada mostra que poucos respondem pela maior parte das vendas. Segue a dimensão escolhida em “Top” (Categoria, Produto ou SKU)." onDetalhes={() => setDetalhe(detRank(rank, `Concentração por ${rankRot.toLowerCase()}`, 'Vendas - Concentracao.xlsx', rankRot))}>
               <Pareto itens={rank} total={m.faturamento} />
             </Tile>
           </div>
@@ -1052,43 +1041,6 @@ function BarrasH({ itens, total }: { itens: { nome: string; valor: number }[]; t
           <div className="w-[34px] shrink-0 text-right tnum text-muted">{total ? Math.round((it.valor / total) * 100) : 0}%</div>
         </div>
       ))}
-    </div>
-  )
-}
-function Donut({ itens, total }: { itens: { nome: string; valor: number }[]; total: number }) {
-  if (!itens.length || total <= 0) return <div className="flex h-full items-center text-[12px] text-muted">Sem vendas no filtro.</div>
-  const vis = itens.slice(0, 7)
-  const size = 132, stroke = 26
-  const r = (size - stroke) / 2, c = size / 2, C = 2 * Math.PI * r
-  let off = 0
-  const segs = vis.map((it, i) => {
-    const len = (it.valor / total) * C
-    const el = (
-      <circle key={it.nome} cx={c} cy={c} r={r} fill="none" stroke={GRAD[i % GRAD.length]} strokeWidth={stroke} strokeDasharray={`${len} ${C - len}`} strokeDashoffset={-off} transform={`rotate(-90 ${c} ${c})`}>
-        <title>{`${it.nome}\nFaturamento: R$ ${fmt0(it.valor)}\nParticipação: ${Math.round((it.valor / total) * 100)}%`}</title>
-      </circle>
-    )
-    off += len
-    return el
-  })
-  return (
-    <div className="flex h-full flex-col items-center gap-2">
-      <div className="flex-none" style={{ height: 'min(54%, 210px)', aspectRatio: '1 / 1' }}>
-        <svg viewBox={`0 0 ${size} ${size}`} width="100%" height="100%">
-          {segs}
-          <text x={c} y={c - 3} textAnchor="middle" fontSize={11} fill="#64748B">Faturamento</text>
-          <text x={c} y={c + 13} textAnchor="middle" fontSize={14} fontWeight={700} fill="#B0451F">{fmtCompacto(total)}</text>
-        </svg>
-      </div>
-      <div className="flex min-h-0 w-full flex-1 flex-col gap-0.5 overflow-auto">
-        {vis.map((it, i) => (
-          <div key={it.nome} className="flex items-center gap-1.5 text-[11px]">
-            <span className="inline-block h-2.5 w-2.5 flex-none rounded-sm" style={{ background: GRAD[i % GRAD.length] }} />
-            <span className="min-w-0 flex-1 truncate text-ink" title={it.nome}>{it.nome}</span>
-            <span className="flex-none font-semibold tnum text-ink">{Math.round((it.valor / total) * 100)}%</span>
-          </div>
-        ))}
-      </div>
     </div>
   )
 }
