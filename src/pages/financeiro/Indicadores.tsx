@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../auth/AuthContext'
-import { FiltrosToggle } from '../../components/FiltrosToggle'
+import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
+import { AcoesModulo } from '../../components/BarraModulo'
 import { MESES, z12, fmt0, fmtCompacto, build, loadFluxo, type Lancamento, type Pivot } from './fluxoData'
 import { CLIENT } from '../../config/client'
 import { resolvePalette, resolveColor } from '../../lib/chartPalette'
@@ -31,7 +32,7 @@ export function Indicadores() {
   const [selRec, setSelRec] = useState<Set<string> | null>(null) // null = todas
   const [selDesp, setSelDesp] = useState<Set<string> | null>(null)
   const [detalhe, setDetalhe] = useState<Detalhe | null>(null)
-  const [filtrosAbertos, setFiltrosAbertos] = useState(true)
+  const [painelAberto, setPainelAberto] = useState(false)
 
   // altura disponível (para caber 100% na tela, sem scroll)
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -186,35 +187,40 @@ export function Indicadores() {
     return { titulo: 'Evolução do saldo por mês', arquivo: 'Detalhes - Evolucao do saldo.xlsx', colunas: [{ label: 'Mês', tipo: 'texto' }, { label: 'Recebimentos', tipo: 'num' }, { label: 'Pagamentos', tipo: 'num' }, { label: 'Saldo', tipo: 'num' }], linhas }
   }
 
+  const filtrosAtivos =
+    (mesDe !== 0 || mesAte !== 11 ? 1 : 0) + (selRec !== null ? 1 : 0) + (selDesp !== null ? 1 : 0)
+
   return (
     <div
       ref={wrapRef}
       style={{ width: '100%', height: altura, overflow: 'hidden' }}
       className="flex flex-col gap-2"
     >
-      {/* Filtros */}
-      <div className="flex flex-none flex-wrap items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-muted">Filtros</span>
-        {filtrosAbertos && (
-          <>
+      {/* Botão "Opções" vai para a barra do módulo (mesma linha das abas) */}
+      <AcoesModulo>
+        <BotaoOpcoes onClick={() => setPainelAberto(true)} ativos={filtrosAtivos} />
+      </AcoesModulo>
+
+      <PainelOpcoes aberto={painelAberto} onClose={() => setPainelAberto(false)}>
+        <SecaoPainel titulo="Filtros">
+          <div>
+            <p className="mb-1.5 text-[12px] font-medium text-muted">Período</p>
             <div className="flex items-center gap-1.5 text-[12px]">
-              <span className="text-muted">Período</span>
               <SelectMes value={mesDe} onChange={setMesDe} />
               <span className="text-muted">até</span>
               <SelectMes value={mesAte} onChange={setMesAte} />
             </div>
-            <MultiSelect label="Receitas" opcoes={catsRec} value={selRec} onChange={setSelRec} />
-            <MultiSelect label="Despesas" opcoes={catsDesp} value={selDesp} onChange={setSelDesp} />
-            <button
-              className="rounded-md border border-line px-2.5 py-1 text-[12px] font-medium text-muted transition hover:bg-paper"
-              onClick={() => { setMesDe(0); setMesAte(11); setSelRec(null); setSelDesp(null) }}
-            >
-              Limpar filtros
-            </button>
-          </>
-        )}
-        <span className="ml-auto"><FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} /></span>
-      </div>
+          </div>
+          <MultiSelect label="Receitas" opcoes={catsRec} value={selRec} onChange={setSelRec} />
+          <MultiSelect label="Despesas" opcoes={catsDesp} value={selDesp} onChange={setSelDesp} />
+          <button
+            className="mt-1 self-start rounded-md border border-line px-2.5 py-1 text-[12px] font-medium text-muted transition hover:bg-paper"
+            onClick={() => { setMesDe(0); setMesAte(11); setSelRec(null); setSelDesp(null) }}
+          >
+            Limpar filtros
+          </button>
+        </SecaoPainel>
+      </PainelOpcoes>
 
       {/* KPIs */}
       <div className="grid flex-none grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">

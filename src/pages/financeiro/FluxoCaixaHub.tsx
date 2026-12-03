@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { FluxoCaixa } from './FluxoCaixa'
 import { Indicadores } from './Indicadores'
+import { BarraModulo } from '../../components/BarraModulo'
 
 /* ================================================================== *
  *  Hub do Fluxo de Caixa: agrupa o Demonstrativo e os Indicadores
@@ -13,23 +14,22 @@ type Aba = 'demonstrativo' | 'indicadores'
 
 export function FluxoCaixaHub() {
   const [aba, setAba] = useState<Aba>('demonstrativo')
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="w-full">
-        <div className="inline-flex items-center gap-1 rounded-xl border border-line bg-surface p-0.5 shadow-card">
-          <SubTab ativo={aba === 'demonstrativo'} onClick={() => setAba('demonstrativo')}>
-            <IconFluxo />
-            Demonstrativo
-          </SubTab>
-          <SubTab ativo={aba === 'indicadores'} onClick={() => setAba('indicadores')}>
-            <IconGrafico />
-            Indicadores
-          </SubTab>
-        </div>
-      </div>
-
-      {aba === 'demonstrativo' ? <FluxoCaixa /> : <Indicadores />}
+  const abas = (
+    <div className="inline-flex items-center gap-1 rounded-xl border border-line bg-surface p-0.5 shadow-card">
+      <SubTab ativo={aba === 'demonstrativo'} onClick={() => setAba('demonstrativo')}>
+        <IconFluxo />
+        Demonstrativo
+      </SubTab>
+      <SubTab ativo={aba === 'indicadores'} onClick={() => setAba('indicadores')}>
+        <IconGrafico />
+        Indicadores
+      </SubTab>
     </div>
+  )
+  return (
+    <BarraModulo left={abas}>
+      {aba === 'demonstrativo' ? <FluxoCaixa /> : <Indicadores />}
+    </BarraModulo>
   )
 }
 
