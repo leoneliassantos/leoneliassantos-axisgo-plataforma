@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from 'react-dom'
 import { supabase, fetchAllRows } from '../../lib/supabase'
 import { useAuth } from '../../auth/AuthContext'
-import { FiltrosToggle } from '../../components/FiltrosToggle'
+import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
+import { AcoesModulo } from '../../components/BarraModulo'
 import { buildFaturamentoIndicadores, MESES_PT, type FaturamentoRow, type Fatia } from './publiFaturamento'
 import { resolvePalette, resolveColor, resolveKpiGradient } from '../../lib/chartPalette'
 
@@ -67,7 +68,7 @@ export function FaturamentoIndicadores() {
   const [selCli, setSelCli] = useState<Set<string> | null>(null) // null = todos
   const [selUni, setSelUni] = useState<Set<string> | null>(null)
   const [detalhe, setDetalhe] = useState<Detalhe | null>(null)
-  const [filtrosAbertos, setFiltrosAbertos] = useState(true)
+  const [painelAberto, setPainelAberto] = useState(false)
 
   // altura disponível (para caber 100% na tela, sem scroll)
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -194,6 +195,9 @@ export function FaturamentoIndicadores() {
   const vazio = rows.length === 0
   const demo = mode !== 'supabase'
   const temFiltro = selCli !== null || selUni !== null || (mesesAll.length > 0 && (de !== mesesAll[0] || ate !== mesesAll[mesesAll.length - 1]))
+  const filtrosAtivos =
+    (empresaSel !== CONSOLIDADO ? 1 : 0) + (selCli !== null ? 1 : 0) + (selUni !== null ? 1 : 0) +
+    (mesesAll.length > 0 && (de !== mesesAll[0] || ate !== mesesAll[mesesAll.length - 1]) ? 1 : 0)
 
   /* ---------- modais de detalhe ---------- */
   const detClientes = (): Detalhe => {
@@ -228,35 +232,40 @@ export function FaturamentoIndicadores() {
     <div ref={wrapRef} style={{ width: '100%', height: altura, overflow: 'hidden' }} className="fatind flex flex-col gap-2">
       <ScopedStyle />
 
-      {/* Filtros */}
-      <div className="flex flex-none flex-wrap items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-muted">Filtros</span>
-        {filtrosAbertos && (
-          <>
+      {/* Botão "Opções" vai para a barra do módulo (mesma linha das abas) */}
+      <AcoesModulo>
+        <BotaoOpcoes onClick={() => setPainelAberto(true)} ativos={filtrosAtivos} />
+      </AcoesModulo>
+
+      <PainelOpcoes aberto={painelAberto} onClose={() => setPainelAberto(false)}>
+        <SecaoPainel titulo="Filtros">
+          <div>
+            <p className="mb-1.5 text-[12px] font-medium text-muted">Empresa</p>
             <div className="seg">
               <button className={empresaSel === CONSOLIDADO ? 'on' : ''} onClick={() => setEmpresaSel(CONSOLIDADO)} title="Todas as empresas">Consolidado</button>
               {empresas.map((e) => <button key={e} className={empresaSel === e ? 'on' : ''} onClick={() => setEmpresaSel(e)} title={e}>{e}</button>)}
             </div>
+          </div>
+          <div>
+            <p className="mb-1.5 text-[12px] font-medium text-muted">Período</p>
             <div className="flex items-center gap-1.5 text-[12px]">
-              <span className="text-muted">De</span>
               <SelectMesYM value={de} meses={mesesAll} onChange={setDeSel} />
               <span className="text-muted">até</span>
               <SelectMesYM value={ate} meses={mesesAll} onChange={setAteSel} />
             </div>
-            <MultiSelect label="Cliente" opcoes={clientes} value={selCli} onChange={setSelCli} busca />
-            <MultiSelect label="Unidade" opcoes={unidades} value={selUni} onChange={setSelUni} />
-            {temFiltro && (
-              <button
-                className="rounded-md border border-line px-2.5 py-1 text-[12px] font-medium text-muted transition hover:bg-paper"
-                onClick={() => { setDeSel(''); setAteSel(''); setSelCli(null); setSelUni(null) }}
-              >
-                Limpar filtros
-              </button>
-            )}
-          </>
-        )}
-        <span className="ml-auto"><FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} /></span>
-      </div>
+          </div>
+          <MultiSelect label="Cliente" opcoes={clientes} value={selCli} onChange={setSelCli} busca />
+          <MultiSelect label="Unidade" opcoes={unidades} value={selUni} onChange={setSelUni} />
+          {temFiltro && (
+            <button
+              className="mt-1 self-start rounded-md border border-line px-2.5 py-1 text-[12px] font-medium text-muted transition hover:bg-paper"
+              onClick={() => { setDeSel(''); setAteSel(''); setSelCli(null); setSelUni(null) }}
+            >
+              Limpar filtros
+            </button>
+          )}
+        </SecaoPainel>
+      </PainelOpcoes>
 
       {/* KPIs */}
       <div className="grid flex-none grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">

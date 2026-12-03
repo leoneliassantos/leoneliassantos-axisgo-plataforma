@@ -4,7 +4,7 @@ import { useAuth } from '../../auth/AuthContext'
 import { ModuloTopo } from '../../components/ModuloTopo'
 import { GuiaUpload } from '../../components/GuiaUpload'
 import { GUIA_DRE } from '../../components/guiasUpload'
-import { FiltrosToggle } from '../../components/FiltrosToggle'
+import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
 import { readFirstSheetAOA } from '../../lib/xls'
 import { resolveKpiGradient } from '../../lib/chartPalette'
 import {
@@ -83,7 +83,7 @@ export function Dre() {
   const [mesAte, setMesAte] = useState(11)
   const [semEquiv, setSemEquiv] = useState(true)
   const [ocultarFat, setOcultarFat] = useState(false)
-  const [filtrosAbertos, setFiltrosAbertos] = useState(true)
+  const [painelAberto, setPainelAberto] = useState(false)
   const [view, setView] = useState<'anual' | 'mensal'>('mensal')
   // Resultado: 'gerencial' inclui o DDL dos sócios · 'contabil' remove só o DDL
   // (mantém as reclassificações), reproduzindo o resultado da contabilidade.
@@ -411,6 +411,7 @@ export function Dre() {
   const margem = recBruta > 0 ? (liquido / recBruta) * 100 : null
 
   const vazio = rows.length === 0
+  const filtrosAtivos = (empresaSel !== CONSOLIDADO ? 1 : 0) + (mesDe !== 0 || mesAte !== 11 ? 1 : 0)
 
   /* ---------- upload ---------- */
   // Faz a chave da empresa do arquivo casar com a já gravada na base:
@@ -537,72 +538,13 @@ export function Dre() {
       <ModuloTopo>
       {/* Cabeçalho do módulo */}
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex items-end gap-2">
-          <div>
-            <h2 className="font-serif text-base font-semibold text-ink">DRE — Demonstração do Resultado</h2>
-            {filtrosAbertos && (
-              <p className="text-[12px] text-muted">
-                Regime de competência · a partir do Razão Contábil{anos.length ? ` · ${anos.join('/')}` : ''} · negativos entre parênteses
-              </p>
-            )}
-          </div>
-          {!filtrosAbertos && !vazio && <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />}
+        <div>
+          <h2 className="font-serif text-base font-semibold text-ink">DRE — Demonstração do Resultado</h2>
+          <p className="text-[12px] text-muted">
+            Regime de competência · a partir do Razão Contábil{anos.length ? ` · ${anos.join('/')}` : ''} · negativos entre parênteses
+          </p>
         </div>
-        {modo === 'dre' && filtrosAbertos && (
-          <div className="flex flex-wrap items-end gap-2">
-            {isAdmin && (
-              <button
-                className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 text-[13px] font-bold text-ink transition hover:bg-paper disabled:opacity-50"
-                onClick={() => setModo('classificar')}
-                disabled={busy || vazio}
-                title="Definir grupos e subgrupos do DRE por conta"
-              >
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M3 12h18M3 18h18" /><circle cx="8" cy="6" r="1.6" fill="currentColor" stroke="none" /><circle cx="16" cy="12" r="1.6" fill="currentColor" stroke="none" /><circle cx="10" cy="18" r="1.6" fill="currentColor" stroke="none" /></svg>
-                Classificação de contas
-              </button>
-            )}
-            <button
-              className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 text-[13px] font-bold text-ink transition hover:bg-paper disabled:opacity-50"
-              onClick={() => setModo('ddl')}
-              disabled={busy || vazio}
-              title="Antecipação de lucros dos sócios (DDL) — lançar/consultar por sócio"
-            >
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="8" r="3" /><path d="M2 20c0-3.3 3.1-5 7-5s7 1.7 7 5" /><path d="M17 8h5M19.5 5.5v5" /></svg>
-              DDL
-            </button>
-            <button
-              className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 text-[13px] font-bold text-ink transition hover:bg-paper disabled:opacity-50"
-              onClick={() => setModo('reclass')}
-              disabled={busy || vazio}
-              title="Ajustes gerenciais — reclassificar valores entre contas/grupos (de-para)"
-            >
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h11" /><path d="m12 4 3 3-3 3" /><path d="M20 17H9" /><path d="m12 20-3-3 3-3" /></svg>
-              Ajustes
-            </button>
-            <button
-              className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 text-[13px] font-bold text-ink transition hover:bg-paper disabled:opacity-50"
-              onClick={baixarBase}
-              disabled={busy || vazio}
-              title="Baixar a base atual em Excel"
-            >
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
-              Baixar base
-            </button>
-            {isAdmin && (
-              <button
-                className="inline-flex items-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-[13px] font-bold text-white shadow-brand transition hover:brightness-125 disabled:opacity-50"
-                onClick={() => fileRef.current?.click()}
-                disabled={busy}
-                title="Enviar o Razão Contábil (.xls/.xlsx) de uma empresa"
-              >
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21V9" /><path d="m7 14 5-5 5 5" /><path d="M5 3h14" /></svg>
-                {busy ? 'Processando…' : 'Subir Razão'}
-              </button>
-            )}
-            {isAdmin && <GuiaUpload {...GUIA_DRE} />}
-            {!vazio && <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />}
-          </div>
-        )}
+        {modo === 'dre' && <BotaoOpcoes onClick={() => setPainelAberto(true)} ativos={filtrosAtivos} />}
         <input ref={fileRef} type="file" accept=".xls,.xlsx" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = '' }} />
       </div>
 
@@ -614,66 +556,116 @@ export function Dre() {
             <Kpi lbl="Margem Líquida" val={margem} isPct signed accent={margem !== null && margem < 0 ? 'neg' : 'pos'} />
           </div>
         )}
+      </ModuloTopo>
 
-        {modo === 'dre' && !vazio && filtrosAbertos && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-4 py-2.5">
-            {/* seletor de empresa */}
-            <div className="seg flex-wrap">
-              <button className={empresaSel === CONSOLIDADO ? 'on' : ''} onClick={() => setEmpresaSel(CONSOLIDADO)} title="Soma de todas as empresas">
-                Consolidado
-              </button>
-              {empresas.map((e) => (
-                <button key={e.empresa} className={empresaSel === e.empresa ? 'on' : ''} onClick={() => setEmpresaSel(e.empresa)} title={e.empresa}>
-                  {e.apelido}
-                </button>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="flex items-center gap-1.5 text-[12px] text-muted">
-                <span className="text-[10px] font-bold uppercase tracking-wider">Período</span>
-                <select className="periodo-sel" value={mesDe} onChange={(e) => { const v = +e.target.value; setMesDe(v); if (v > mesAte) setMesAte(v) }} title="Mês inicial">
-                  {mesesDisponiveis.map((m) => <option key={m} value={m}>{MESES[m]}</option>)}
-                </select>
-                <span>a</span>
-                <select className="periodo-sel" value={mesAte} onChange={(e) => { const v = +e.target.value; setMesAte(v); if (v < mesDe) setMesDe(v) }} title="Mês final">
-                  {mesesDisponiveis.map((m) => <option key={m} value={m}>{MESES[m]}</option>)}
-                </select>
+      {modo === 'dre' && (
+        <PainelOpcoes aberto={painelAberto} onClose={() => setPainelAberto(false)}>
+          {!vazio && (
+            <SecaoPainel titulo="Filtros">
+              <div>
+                <p className="mb-1.5 text-[12px] font-medium text-muted">Empresa</p>
+                <div className="seg flex-wrap">
+                  <button className={empresaSel === CONSOLIDADO ? 'on' : ''} onClick={() => setEmpresaSel(CONSOLIDADO)} title="Soma de todas as empresas">Consolidado</button>
+                  {empresas.map((e) => (
+                    <button key={e.empresa} className={empresaSel === e.empresa ? 'on' : ''} onClick={() => setEmpresaSel(e.empresa)} title={e.empresa}>{e.apelido}</button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <p className="mb-1.5 text-[12px] font-medium text-muted">Período</p>
+                <div className="flex items-center gap-1.5 text-[12px]">
+                  <select className="periodo-sel" value={mesDe} onChange={(e) => { const v = +e.target.value; setMesDe(v); if (v > mesAte) setMesAte(v) }} title="Mês inicial">
+                    {mesesDisponiveis.map((m) => <option key={m} value={m}>{MESES[m]}</option>)}
+                  </select>
+                  <span className="text-muted">a</span>
+                  <select className="periodo-sel" value={mesAte} onChange={(e) => { const v = +e.target.value; setMesAte(v); if (v < mesDe) setMesDe(v) }} title="Mês final">
+                    {mesesDisponiveis.map((m) => <option key={m} value={m}>{MESES[m]}</option>)}
+                  </select>
+                </div>
               </div>
               {temEquiv && (
-                <label
-                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] font-semibold text-muted transition hover:border-ink/30"
-                  title="A equivalência patrimonial (participação societária entre empresas do grupo) duplica o resultado no consolidado. Marque para excluí-la do DRE."
-                >
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] font-semibold text-muted transition hover:border-ink/30" title="A equivalência patrimonial (participação societária entre empresas do grupo) duplica o resultado no consolidado. Marque para excluí-la do DRE.">
                   <input type="checkbox" checked={semEquiv} onChange={(e) => setSemEquiv(e.target.checked)} style={{ accentColor: '#122238', width: 15, height: 15 }} />
                   Sem equivalência patrimonial
                 </label>
               )}
               {mostrarFaturamento && (
-                <label
-                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] font-semibold text-muted transition hover:border-ink/30"
-                  title="Oculta as linhas Faturamento e Repasse (acima da Receita Operacional Bruta)."
-                >
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] font-semibold text-muted transition hover:border-ink/30" title="Oculta as linhas Faturamento e Repasse (acima da Receita Operacional Bruta).">
                   <input type="checkbox" checked={!ocultarFat} onChange={(e) => setOcultarFat(!e.target.checked)} style={{ accentColor: '#122238', width: 15, height: 15 }} />
                   Faturamento e Repasse
                 </label>
               )}
               {temDdl && (
-                <div
-                  className="seg"
-                  title="Gerencial: inclui o DDL dos sócios (antecipação de lucros). Contábil: reproduz o resultado da contabilidade — mantém as reclassificações, mas remove o DDL."
-                >
-                  <button className={resultado === 'gerencial' ? 'on' : ''} onClick={() => setResultado('gerencial')}>Gerencial</button>
-                  <button className={resultado === 'contabil' ? 'on' : ''} onClick={() => setResultado('contabil')}>Contábil</button>
+                <div>
+                  <p className="mb-1.5 text-[12px] font-medium text-muted">Resultado</p>
+                  <div className="seg" title="Gerencial: inclui o DDL dos sócios (antecipação de lucros). Contábil: reproduz o resultado da contabilidade — mantém as reclassificações, mas remove o DDL.">
+                    <button className={resultado === 'gerencial' ? 'on' : ''} onClick={() => setResultado('gerencial')}>Gerencial</button>
+                    <button className={resultado === 'contabil' ? 'on' : ''} onClick={() => setResultado('contabil')}>Contábil</button>
+                  </div>
                 </div>
               )}
-              <div className="seg">
-                <button className={view === 'anual' ? 'on' : ''} onClick={() => setView('anual')}>Acumulado</button>
-                <button className={view === 'mensal' ? 'on' : ''} onClick={() => setView('mensal')}>Mensal</button>
+              <div>
+                <p className="mb-1.5 text-[12px] font-medium text-muted">Visão</p>
+                <div className="seg">
+                  <button className={view === 'anual' ? 'on' : ''} onClick={() => setView('anual')}>Acumulado</button>
+                  <button className={view === 'mensal' ? 'on' : ''} onClick={() => setView('mensal')}>Mensal</button>
+                </div>
               </div>
-            </div>
-          </div>
-        )}
-      </ModuloTopo>
+            </SecaoPainel>
+          )}
+
+          <SecaoPainel titulo="Ferramentas">
+            {isAdmin && (
+              <button
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 text-[13px] font-bold text-ink transition hover:bg-paper disabled:opacity-50"
+                onClick={() => setModo('classificar')} disabled={busy || vazio}
+                title="Definir grupos e subgrupos do DRE por conta"
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M3 12h18M3 18h18" /><circle cx="8" cy="6" r="1.6" fill="currentColor" stroke="none" /><circle cx="16" cy="12" r="1.6" fill="currentColor" stroke="none" /><circle cx="10" cy="18" r="1.6" fill="currentColor" stroke="none" /></svg>
+                Classificação de contas
+              </button>
+            )}
+            <button
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 text-[13px] font-bold text-ink transition hover:bg-paper disabled:opacity-50"
+              onClick={() => setModo('ddl')} disabled={busy || vazio}
+              title="Antecipação de lucros dos sócios (DDL) — lançar/consultar por sócio"
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="8" r="3" /><path d="M2 20c0-3.3 3.1-5 7-5s7 1.7 7 5" /><path d="M17 8h5M19.5 5.5v5" /></svg>
+              DDL
+            </button>
+            <button
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 text-[13px] font-bold text-ink transition hover:bg-paper disabled:opacity-50"
+              onClick={() => setModo('reclass')} disabled={busy || vazio}
+              title="Ajustes gerenciais — reclassificar valores entre contas/grupos (de-para)"
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h11" /><path d="m12 4 3 3-3 3" /><path d="M20 17H9" /><path d="m12 20-3-3 3-3" /></svg>
+              Ajustes
+            </button>
+          </SecaoPainel>
+
+          <SecaoPainel titulo="Base de dados">
+            <button
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 text-[13px] font-bold text-ink transition hover:bg-paper disabled:opacity-50"
+              onClick={baixarBase} disabled={busy || vazio}
+              title="Baixar a base atual em Excel"
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
+              Baixar base
+            </button>
+            {isAdmin && (
+              <button
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-[13px] font-bold text-white shadow-brand transition hover:brightness-125 disabled:opacity-50"
+                onClick={() => fileRef.current?.click()} disabled={busy}
+                title="Enviar o Razão Contábil (.xls/.xlsx) de uma empresa"
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21V9" /><path d="m7 14 5-5 5 5" /><path d="M5 3h14" /></svg>
+                {busy ? 'Processando…' : 'Subir Razão'}
+              </button>
+            )}
+            {isAdmin && <GuiaUpload {...GUIA_DRE} className="w-full justify-center" />}
+          </SecaoPainel>
+        </PainelOpcoes>
+      )}
 
       {erro && <Alerta tipo="erro" texto={erro} onClose={() => setErro(null)} />}
       {aviso && <Alerta tipo="ok" texto={aviso} onClose={() => setAviso(null)} />}

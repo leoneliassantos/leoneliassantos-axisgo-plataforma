@@ -4,7 +4,8 @@ import { useAuth } from '../../auth/AuthContext'
 import { ModuloTopo } from '../../components/ModuloTopo'
 import { GuiaUpload } from '../../components/GuiaUpload'
 import { GUIA_FLUXO_CAIXA } from '../../components/guiasUpload'
-import { FiltrosToggle } from '../../components/FiltrosToggle'
+import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
+import { AcoesModulo } from '../../components/BarraModulo'
 import { resolveColor } from '../../lib/chartPalette'
 
 const COR_POS = resolveColor('VITE_CHART_POSITIVO', '#15805A')
@@ -170,7 +171,7 @@ export function FluxoCaixa() {
   const [saldoTexto, setSaldoTexto] = useState<string>('0,00')
   const [openCats, setOpenCats] = useState<Record<string, boolean>>({})
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
-  const [filtrosAbertos, setFiltrosAbertos] = useState(true)
+  const [painelAberto, setPainelAberto] = useState(false)
   const [secReceb, setSecReceb] = useState(false)
   const [secPag, setSecPag] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -438,6 +439,7 @@ export function FluxoCaixa() {
   const fim = saldo[mesAte] ?? saldo[11] // saldo no fim do período
   const nCats = Object.keys(d.ent).length + Object.keys(d.sai).length
   const vazio = rows.length === 0
+  const filtrosAtivos = mesDe !== 0 || mesAte !== 11 ? 1 : 0
   const umMes = mesDe === mesAte
 
   return (
@@ -450,59 +452,13 @@ export function FluxoCaixa() {
       <ModuloTopo>
       {/* Cabeçalho do módulo */}
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex items-end gap-2">
-          <div>
-            <h2 className="font-serif text-base font-semibold text-ink">Fluxo de Caixa</h2>
-            {filtrosAbertos && (
-              <p className="text-[12px] text-muted">
-                Regime de caixa{ano ? ` · ${ano}` : ''}
-                {!vazio && !loading ? ` · ${rowsAno.length} lançamentos · ${nCats} categorias` : ''}
-              </p>
-            )}
-          </div>
-          {!filtrosAbertos && !vazio && <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />}
+        <div>
+          <h2 className="font-serif text-base font-semibold text-ink">Fluxo de Caixa</h2>
+          <p className="text-[12px] text-muted">
+            Regime de caixa{ano ? ` · ${ano}` : ''}
+            {!vazio && !loading ? ` · ${rowsAno.length} lançamentos · ${nCats} categorias` : ''}
+          </p>
         </div>
-        {filtrosAbertos && (
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="flex flex-col gap-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-muted">Saldo inicial (jan)</span>
-            <input
-              className="w-40 rounded-lg border border-line bg-white px-3 py-2 text-right text-[15px] font-bold text-ink tnum outline-none focus:border-ink/40 disabled:opacity-60"
-              inputMode="decimal"
-              disabled={!isAdmin || busy}
-              value={saldoTexto}
-              onChange={(e) => setSaldoTexto(e.target.value)}
-              onFocus={(e) => e.currentTarget.select()}
-              onBlur={() => salvarSaldo(parseBR(saldoTexto))}
-              title={isAdmin ? 'Editável pelo admin' : 'Somente administradores podem editar'}
-            />
-          </label>
-          <button
-            className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 text-[13px] font-bold text-ink transition hover:bg-paper disabled:opacity-50"
-            onClick={baixarBase}
-            disabled={busy || vazio}
-            title="Baixar a base atual em Excel"
-          >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
-            Baixar base
-          </button>
-          {isAdmin && (
-            <button
-              className="inline-flex items-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-[13px] font-bold text-white shadow-brand transition hover:brightness-125 disabled:opacity-50"
-              onClick={() => fileRef.current?.click()}
-              disabled={busy}
-              title="Enviar a planilha atualizada (substitui a base para todos)"
-            >
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21V9" /><path d="m7 14 5-5 5 5" /><path d="M5 3h14" /></svg>
-              {busy ? 'Processando…' : 'Atualizar base'}
-            </button>
-          )}
-          {isAdmin && (
-            <GuiaUpload {...GUIA_FLUXO_CAIXA} />
-          )}
-          {!vazio && <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />}
-        </div>
-        )}
         <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = '' }} />
       </div>
 
@@ -513,31 +469,76 @@ export function FluxoCaixa() {
         <Kpi lbl="Resultado de Caixa" val={res} accent={res >= 0 ? 'pos' : 'neg'} signed />
         <Kpi lbl="Saldo Final de Caixa" val={fim} accent="band" signed />
       </div>
-
-      {/* Filtro de data (ano + faixa de meses) */}
-      {!vazio && !loading && filtrosAbertos && (
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-line bg-surface px-4 py-2.5">
-          {anos.length > 1 && (
-            <div className="flex items-center gap-1.5 text-[12px] text-muted">
-              <span className="text-[10px] font-bold uppercase tracking-wider">Ano</span>
-              <select className="periodo-sel" value={ano} onChange={(e) => setAno(e.target.value)} title="Ano">
-                {anos.map((y) => <option key={y} value={y}>{y}</option>)}
-              </select>
-            </div>
-          )}
-          <div className="flex items-center gap-1.5 text-[12px] text-muted">
-            <span className="text-[10px] font-bold uppercase tracking-wider">Período</span>
-            <select className="periodo-sel" value={mesDe} onChange={(e) => { const v = +e.target.value; setMesDe(v); if (v > mesAte) setMesAte(v) }} title="Mês inicial">
-              {mesesDisponiveis.map((m) => <option key={m} value={m}>{MESES[m]}</option>)}
-            </select>
-            <span>a</span>
-            <select className="periodo-sel" value={mesAte} onChange={(e) => { const v = +e.target.value; setMesAte(v); if (v < mesDe) setMesDe(v) }} title="Mês final">
-              {mesesDisponiveis.map((m) => <option key={m} value={m}>{MESES[m]}</option>)}
-            </select>
-          </div>
-        </div>
-      )}
       </ModuloTopo>
+
+      {/* Botão "Opções" vai para a barra do módulo (mesma linha das abas) */}
+      <AcoesModulo>
+        <BotaoOpcoes onClick={() => setPainelAberto(true)} ativos={filtrosAtivos} />
+      </AcoesModulo>
+
+      <PainelOpcoes aberto={painelAberto} onClose={() => setPainelAberto(false)}>
+        {!vazio && !loading && (
+          <SecaoPainel titulo="Filtros">
+            {anos.length > 1 && (
+              <div>
+                <p className="mb-1.5 text-[12px] font-medium text-muted">Ano</p>
+                <select className="periodo-sel" value={ano} onChange={(e) => setAno(e.target.value)} title="Ano">
+                  {anos.map((y) => <option key={y} value={y}>{y}</option>)}
+                </select>
+              </div>
+            )}
+            <div>
+              <p className="mb-1.5 text-[12px] font-medium text-muted">Período</p>
+              <div className="flex items-center gap-1.5 text-[12px]">
+                <select className="periodo-sel" value={mesDe} onChange={(e) => { const v = +e.target.value; setMesDe(v); if (v > mesAte) setMesAte(v) }} title="Mês inicial">
+                  {mesesDisponiveis.map((m) => <option key={m} value={m}>{MESES[m]}</option>)}
+                </select>
+                <span className="text-muted">a</span>
+                <select className="periodo-sel" value={mesAte} onChange={(e) => { const v = +e.target.value; setMesAte(v); if (v < mesDe) setMesDe(v) }} title="Mês final">
+                  {mesesDisponiveis.map((m) => <option key={m} value={m}>{MESES[m]}</option>)}
+                </select>
+              </div>
+            </div>
+          </SecaoPainel>
+        )}
+
+        <SecaoPainel titulo="Base de dados">
+          <label className="flex flex-col gap-1">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-muted">Saldo inicial (jan)</span>
+            <input
+              className="w-full rounded-lg border border-line bg-white px-3 py-2 text-right text-[15px] font-bold text-ink tnum outline-none focus:border-ink/40 disabled:opacity-60"
+              inputMode="decimal"
+              disabled={!isAdmin || busy}
+              value={saldoTexto}
+              onChange={(e) => setSaldoTexto(e.target.value)}
+              onFocus={(e) => e.currentTarget.select()}
+              onBlur={() => salvarSaldo(parseBR(saldoTexto))}
+              title={isAdmin ? 'Editável pelo admin' : 'Somente administradores podem editar'}
+            />
+          </label>
+          <button
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 text-[13px] font-bold text-ink transition hover:bg-paper disabled:opacity-50"
+            onClick={baixarBase}
+            disabled={busy || vazio}
+            title="Baixar a base atual em Excel"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
+            Baixar base
+          </button>
+          {isAdmin && (
+            <button
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-[13px] font-bold text-white shadow-brand transition hover:brightness-125 disabled:opacity-50"
+              onClick={() => fileRef.current?.click()}
+              disabled={busy}
+              title="Enviar a planilha atualizada (substitui a base para todos)"
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21V9" /><path d="m7 14 5-5 5 5" /><path d="M5 3h14" /></svg>
+              {busy ? 'Processando…' : 'Atualizar base'}
+            </button>
+          )}
+          {isAdmin && <GuiaUpload {...GUIA_FLUXO_CAIXA} className="w-full justify-center" />}
+        </SecaoPainel>
+      </PainelOpcoes>
 
       {erro && <Alerta tipo="erro" texto={erro} onClose={() => setErro(null)} />}
       {aviso && <Alerta tipo="ok" texto={aviso} onClose={() => setAviso(null)} />}

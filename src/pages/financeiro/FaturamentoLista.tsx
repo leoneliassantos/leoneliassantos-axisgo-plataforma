@@ -4,7 +4,8 @@ import { useAuth } from '../../auth/AuthContext'
 import { ModuloTopo } from '../../components/ModuloTopo'
 import { GuiaUpload } from '../../components/GuiaUpload'
 import { GUIA_FATURAMENTO } from '../../components/guiasUpload'
-import { FiltrosToggle } from '../../components/FiltrosToggle'
+import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
+import { AcoesModulo } from '../../components/BarraModulo'
 import { readFirstSheetAOA } from '../../lib/xls'
 import { parsePubliAOA, parseBaseFaturamentoAOA, MESES_PT, type FaturamentoRow } from './publiFaturamento'
 import { apelidoEmpresa } from './razaoDre'
@@ -52,7 +53,7 @@ export function FaturamentoLista() {
   const [uploadEmpresa, setUploadEmpresa] = useState<string>('Batuque')
   const [uploadAno, setUploadAno] = useState<number>(() => new Date().getFullYear())
   const [uploadMes, setUploadMes] = useState<number>(() => new Date().getMonth() + 1) // 1..12
-  const [filtrosAbertos, setFiltrosAbertos] = useState(true)
+  const [painelAberto, setPainelAberto] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   // Anos disponíveis para seleção no upload (2023 até o próximo ano).
@@ -413,6 +414,10 @@ export function FaturamentoLista() {
 
   const vazio = rows.length === 0
   const demo = mode !== 'supabase'
+  const filtrosAtivos =
+    (empresaSel !== CONSOLIDADO ? 1 : 0) + (unidadeSel !== 'todos' ? 1 : 0) + (statusSel !== 'todos' ? 1 : 0) +
+    (busca.trim() ? 1 : 0) +
+    (mesesAll.length > 0 && (de !== mesesAll[0] || ate !== mesesAll[mesesAll.length - 1]) ? 1 : 0)
 
   return (
     <div className="fat-mod flex flex-col gap-3" style={{ width: '100%' }}>
@@ -420,91 +425,13 @@ export function FaturamentoLista() {
 
       <ModuloTopo>
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex items-end gap-2">
-            <div>
-              <h2 className="font-serif text-base font-semibold text-ink">Faturamento</h2>
-              {filtrosAbertos && (
-                <p className="text-[12px] text-muted">
-                  Base do Publi (Mapa de Faturamento) · uma linha por nota · métrica: Valor Faturado
-                  {demo ? ' · modo demonstração (sem banco)' : ''}
-                </p>
-              )}
-            </div>
-            {!filtrosAbertos && !vazio && <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />}
+          <div>
+            <h2 className="font-serif text-base font-semibold text-ink">Faturamento</h2>
+            <p className="text-[12px] text-muted">
+              Base do Publi (Mapa de Faturamento) · uma linha por nota · métrica: Valor Faturado
+              {demo ? ' · modo demonstração (sem banco)' : ''}
+            </p>
           </div>
-          {filtrosAbertos && (
-          <div className="flex flex-wrap items-end gap-2">
-            <button
-              className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 text-[13px] font-bold text-ink transition hover:bg-paper disabled:opacity-50"
-              onClick={exportar}
-              disabled={busy || vazio}
-              title="Exportar a lista filtrada em Excel"
-            >
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
-              Exportar Excel
-            </button>
-            {isAdmin && (
-              <div className="flex flex-wrap items-end gap-2 rounded-lg border border-line bg-paper px-2 py-1.5">
-                <label className="flex flex-col gap-0.5">
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-muted">Empresa</span>
-                  <select
-                    className="periodo-sel"
-                    value={uploadEmpresa}
-                    onChange={(e) => setUploadEmpresa(e.target.value)}
-                    title="Empresa do arquivo que você vai subir"
-                    disabled={busy}
-                  >
-                    {EMPRESAS_UPLOAD.map((e) => <option key={e} value={e}>{e}</option>)}
-                  </select>
-                </label>
-                <label className="flex flex-col gap-0.5">
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-muted">Ano</span>
-                  <select
-                    className="periodo-sel"
-                    value={uploadAno}
-                    onChange={(e) => setUploadAno(Number(e.target.value))}
-                    title="Ano da competência que você vai atualizar"
-                    disabled={busy}
-                  >
-                    {anosUpload.map((y) => <option key={y} value={y}>{y}</option>)}
-                  </select>
-                </label>
-                <label className="flex flex-col gap-0.5">
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-muted">Mês</span>
-                  <select
-                    className="periodo-sel"
-                    value={uploadMes}
-                    onChange={(e) => setUploadMes(Number(e.target.value))}
-                    title="Mês da competência que você vai atualizar"
-                    disabled={busy}
-                  >
-                    {MESES_FULL.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
-                  </select>
-                </label>
-                <button
-                  className="inline-flex items-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-[13px] font-bold text-white shadow-brand transition hover:brightness-125 disabled:opacity-50"
-                  onClick={() => fileRef.current?.click()}
-                  disabled={busy}
-                  title={`Enviar o Mapa de Faturamento (.xlsx) e atualizar só ${MESES_FULL[uploadMes - 1]}/${uploadAno} de ${uploadEmpresa}`}
-                >
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21V9" /><path d="m7 14 5-5 5 5" /><path d="M5 3h14" /></svg>
-                  {busy ? 'Processando…' : 'Subir base do mês'}
-                </button>
-                <GuiaUpload {...GUIA_FATURAMENTO} />
-                <button
-                  className="inline-flex items-center gap-2 rounded-lg border border-red-300 bg-white px-4 py-2.5 text-[13px] font-bold text-red-700 transition hover:bg-red-50 disabled:opacity-50"
-                  onClick={excluirCompetencia}
-                  disabled={busy}
-                  title={`Excluir do banco todas as notas de ${MESES_FULL[uploadMes - 1]}/${uploadAno} da empresa ${uploadEmpresa} (use se subiu na empresa errada ou em duplicidade)`}
-                >
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M19 6l-1 14H6L5 6" /></svg>
-                  Excluir mês
-                </button>
-              </div>
-            )}
-            {!vazio && <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />}
-          </div>
-          )}
           <input ref={fileRef} type="file" accept=".xls,.xlsx" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = '' }} />
         </div>
 
@@ -516,18 +443,28 @@ export function FaturamentoLista() {
             <Kpi lbl="Ticket médio" val={resumo.qtd ? resumo.total / resumo.qtd : 0} />
           </div>
         )}
+      </ModuloTopo>
 
-        {!vazio && filtrosAbertos && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-4 py-2.5">
-            <div className="seg flex-wrap">
-              <button className={empresaSel === CONSOLIDADO ? 'on' : ''} onClick={() => setEmpresaSel(CONSOLIDADO)} title="Todas as empresas">Consolidado</button>
-              {empresas.map((e) => (
-                <button key={e} className={empresaSel === e ? 'on' : ''} onClick={() => setEmpresaSel(e)} title={e}>{e}</button>
-              ))}
+      {/* Botão "Opções" vai para a barra do módulo (mesma linha das abas) */}
+      <AcoesModulo>
+        <BotaoOpcoes onClick={() => setPainelAberto(true)} ativos={filtrosAtivos} />
+      </AcoesModulo>
+
+      <PainelOpcoes aberto={painelAberto} onClose={() => setPainelAberto(false)}>
+        {!vazio && (
+          <SecaoPainel titulo="Filtros">
+            <div>
+              <p className="mb-1.5 text-[12px] font-medium text-muted">Empresa</p>
+              <div className="seg flex-wrap">
+                <button className={empresaSel === CONSOLIDADO ? 'on' : ''} onClick={() => setEmpresaSel(CONSOLIDADO)} title="Todas as empresas">Consolidado</button>
+                {empresas.map((e) => (
+                  <button key={e} className={empresaSel === e ? 'on' : ''} onClick={() => setEmpresaSel(e)} title={e}>{e}</button>
+                ))}
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div>
+              <p className="mb-1.5 text-[12px] font-medium text-muted">Período (emissão)</p>
               <div className="flex items-center gap-1.5 text-[12px]">
-                <span className="text-muted">De</span>
                 <select className="periodo-sel" value={de} onChange={(e) => setDeSel(e.target.value)} title="Mês inicial (emissão)">
                   {mesesAll.map((m) => <option key={m} value={m}>{mesLabel(m)}</option>)}
                 </select>
@@ -536,20 +473,73 @@ export function FaturamentoLista() {
                   {mesesAll.map((m) => <option key={m} value={m}>{mesLabel(m)}</option>)}
                 </select>
               </div>
-              <select className="periodo-sel" value={unidadeSel} onChange={(e) => setUnidadeSel(e.target.value)} title="Unidade de negócio">
-                <option value="todos">Todas as unidades</option>
-                {unidades.map((u) => <option key={u} value={u}>{u}</option>)}
-              </select>
-              <select className="periodo-sel" value={statusSel} onChange={(e) => setStatusSel(e.target.value as typeof statusSel)} title="Situação">
-                <option value="todos">Pago + A receber</option>
-                <option value="pago">Só pagos</option>
-                <option value="areceber">Só a receber</option>
-              </select>
-              <input className="busca" placeholder="Buscar cliente, evento, NF…" value={busca} onChange={(e) => setBusca(e.target.value)} />
             </div>
-          </div>
+            <select className="periodo-sel" value={unidadeSel} onChange={(e) => setUnidadeSel(e.target.value)} title="Unidade de negócio">
+              <option value="todos">Todas as unidades</option>
+              {unidades.map((u) => <option key={u} value={u}>{u}</option>)}
+            </select>
+            <select className="periodo-sel" value={statusSel} onChange={(e) => setStatusSel(e.target.value as typeof statusSel)} title="Situação">
+              <option value="todos">Pago + A receber</option>
+              <option value="pago">Só pagos</option>
+              <option value="areceber">Só a receber</option>
+            </select>
+            <input className="busca" placeholder="Buscar cliente, evento, NF…" value={busca} onChange={(e) => setBusca(e.target.value)} />
+          </SecaoPainel>
         )}
-      </ModuloTopo>
+
+        <SecaoPainel titulo="Base de dados">
+          <button
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 text-[13px] font-bold text-ink transition hover:bg-paper disabled:opacity-50"
+            onClick={exportar}
+            disabled={busy || vazio}
+            title="Exportar a lista filtrada em Excel"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
+            Exportar Excel
+          </button>
+          {isAdmin && (
+            <div className="flex flex-col gap-2 rounded-lg border border-line bg-paper p-2.5">
+              <label className="flex flex-col gap-0.5">
+                <span className="text-[9px] font-bold uppercase tracking-wider text-muted">Empresa</span>
+                <select className="periodo-sel" value={uploadEmpresa} onChange={(e) => setUploadEmpresa(e.target.value)} title="Empresa do arquivo que você vai subir" disabled={busy}>
+                  {EMPRESAS_UPLOAD.map((e) => <option key={e} value={e}>{e}</option>)}
+                </select>
+              </label>
+              <label className="flex flex-col gap-0.5">
+                <span className="text-[9px] font-bold uppercase tracking-wider text-muted">Ano</span>
+                <select className="periodo-sel" value={uploadAno} onChange={(e) => setUploadAno(Number(e.target.value))} title="Ano da competência que você vai atualizar" disabled={busy}>
+                  {anosUpload.map((y) => <option key={y} value={y}>{y}</option>)}
+                </select>
+              </label>
+              <label className="flex flex-col gap-0.5">
+                <span className="text-[9px] font-bold uppercase tracking-wider text-muted">Mês</span>
+                <select className="periodo-sel" value={uploadMes} onChange={(e) => setUploadMes(Number(e.target.value))} title="Mês da competência que você vai atualizar" disabled={busy}>
+                  {MESES_FULL.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
+                </select>
+              </label>
+              <button
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-[13px] font-bold text-white shadow-brand transition hover:brightness-125 disabled:opacity-50"
+                onClick={() => fileRef.current?.click()}
+                disabled={busy}
+                title={`Enviar o Mapa de Faturamento (.xlsx) e atualizar só ${MESES_FULL[uploadMes - 1]}/${uploadAno} de ${uploadEmpresa}`}
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21V9" /><path d="m7 14 5-5 5 5" /><path d="M5 3h14" /></svg>
+                {busy ? 'Processando…' : 'Subir base do mês'}
+              </button>
+              <GuiaUpload {...GUIA_FATURAMENTO} className="w-full justify-center" />
+              <button
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-red-300 bg-white px-4 py-2.5 text-[13px] font-bold text-red-700 transition hover:bg-red-50 disabled:opacity-50"
+                onClick={excluirCompetencia}
+                disabled={busy}
+                title={`Excluir do banco todas as notas de ${MESES_FULL[uploadMes - 1]}/${uploadAno} da empresa ${uploadEmpresa} (use se subiu na empresa errada ou em duplicidade)`}
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M19 6l-1 14H6L5 6" /></svg>
+                Excluir mês
+              </button>
+            </div>
+          )}
+        </SecaoPainel>
+      </PainelOpcoes>
 
       {erro && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-[13px] font-semibold text-red-700">{erro}</div>}
       {aviso && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-[13px] font-semibold text-emerald-700">{aviso}</div>}

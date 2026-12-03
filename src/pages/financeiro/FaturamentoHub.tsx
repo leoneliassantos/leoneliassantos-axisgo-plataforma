@@ -1,28 +1,28 @@
 import { useState, type ReactNode } from 'react'
 import { FaturamentoLista } from './FaturamentoLista'
 import { FaturamentoIndicadores } from './FaturamentoIndicadores'
+import { BarraModulo } from '../../components/BarraModulo'
 
 type Aba = 'lista' | 'indicadores'
 
 export function FaturamentoHub() {
   const [aba, setAba] = useState<Aba>('lista')
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="w-full">
-        <div className="inline-flex items-center gap-1 rounded-xl border border-line bg-surface p-0.5 shadow-card">
-          <SubTab ativo={aba === 'lista'} onClick={() => setAba('lista')}>
-            <IconLista />
-            Lista analítica
-          </SubTab>
-          <SubTab ativo={aba === 'indicadores'} onClick={() => setAba('indicadores')}>
-            <IconGrafico />
-            Indicadores
-          </SubTab>
-        </div>
-      </div>
-
-      {aba === 'lista' ? <FaturamentoLista /> : <FaturamentoIndicadores />}
+  const abas = (
+    <div className="inline-flex items-center gap-1 rounded-xl border border-line bg-surface p-0.5 shadow-card">
+      <SubTab ativo={aba === 'lista'} onClick={() => setAba('lista')}>
+        <IconLista />
+        Lista analítica
+      </SubTab>
+      <SubTab ativo={aba === 'indicadores'} onClick={() => setAba('indicadores')}>
+        <IconGrafico />
+        Indicadores
+      </SubTab>
     </div>
+  )
+  return (
+    <BarraModulo left={abas}>
+      {aba === 'lista' ? <FaturamentoLista /> : <FaturamentoIndicadores />}
+    </BarraModulo>
   )
 }
 
