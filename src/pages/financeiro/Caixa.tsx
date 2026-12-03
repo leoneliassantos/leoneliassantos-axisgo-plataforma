@@ -3,7 +3,7 @@ import { supabase, fetchAllRows } from '../../lib/supabase'
 import { useAuth } from '../../auth/AuthContext'
 import { GuiaUpload } from '../../components/GuiaUpload'
 import { GUIA_CAIXA_TITULOS, GUIA_CAIXA_PROJETADO_FOODPRO } from '../../components/guiasUpload'
-import { FiltrosToggle } from '../../components/FiltrosToggle'
+import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
 import { CLIENT } from '../../config/client'
 import { resolveColor, resolvePalette } from '../../lib/chartPalette'
 
@@ -333,7 +333,7 @@ function RealizadoView() {
   const [selOrigem, setSelOrigem] = useState<Set<string> | null>(null)
   const [selSit, setSelSit] = useState<Set<Situacao>>(new Set(['pago', 'agendado', 'aberto']))
   const [selCat, setSelCat] = useState<Set<string> | null>(null)
-  const [filtrosAbertos, setFiltrosAbertos] = useState(true)
+  const [painelAberto, setPainelAberto] = useState(false)
   const [editCat, setEditCat] = useState(false)
   const [editAbertura, setEditAbertura] = useState(false)
 
@@ -620,65 +620,69 @@ function RealizadoView() {
   }
 
   const vazio = !loading && rows.length === 0
+  const filtrosAtivos = (selOrigem !== null ? 1 : 0) + (de || ate ? 1 : 0)
 
   if (loading) return <div className="grid place-items-center py-24 text-sm text-muted">Carregando títulos…</div>
 
   return (
     <div className="flex flex-col gap-3">
-      {/* cabeçalho — recolhe junto com os filtros (só o rótulo e o botão de filtros ficam) */}
+      {/* cabeçalho — o switcher de visão fica visível; filtros/ajustes/base no painel "Opções" */}
       <div className="flex flex-wrap items-center gap-2">
-        {filtrosAbertos ? (
-          <Toggle valor={view} set={setView} ops={[['fluxo', 'Fluxo de Caixa'], ['titulos', 'Títulos'], ['painel', 'Painel & Projeção']]} />
-        ) : (
+        {vazio ? (
           <span className="text-sm font-semibold text-ink">Fluxo de Caixa</span>
+        ) : (
+          <Toggle valor={view} set={setView} ops={[['fluxo', 'Fluxo de Caixa'], ['titulos', 'Títulos'], ['painel', 'Painel & Projeção']]} />
         )}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {filtrosAbertos && (
-            <>
-              {isAdmin && (
-                <button onClick={() => setEditAbertura(true)} className="rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold text-ink transition hover:bg-paper" title="Definir o saldo de caixa de abertura (ponto de partida do fluxo).">
-                  Saldo de abertura
-                </button>
-              )}
-              {isAdmin && (
-                <button onClick={() => setEditCat(true)} className="rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold text-ink transition hover:bg-paper" title="Associar cada fornecedor a uma categoria de despesa.">
-                  Categorias
-                </button>
-              )}
-              <button onClick={baixarBase} disabled={busy || vazio} className="rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold text-ink transition hover:bg-paper disabled:opacity-50" title="Baixar em Excel os títulos filtrados">
-                Baixar
-              </button>
-              {isAdmin && (
-                <button onClick={() => fileRef.current?.click()} disabled={busy} className="rounded-lg bg-ink px-3 py-2 text-[12px] font-bold text-white shadow-brand transition hover:brightness-125 disabled:opacity-50" title="Enviar o Excel de Lançamentos Financeiros do Foodpro (Vendas ou Distribuidora). Substitui todo o canal do arquivo.">
-                  {busy ? 'Processando…' : 'Atualizar base'}
-                </button>
-              )}
-              {isAdmin && (
-                <GuiaUpload compact {...GUIA_CAIXA_TITULOS} />
-              )}
-            </>
-          )}
-          <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = '' }} />
-          {!vazio && <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />}
-        </div>
+        <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = '' }} />
+        <span className="ml-auto">
+          <BotaoOpcoes onClick={() => setPainelAberto(true)} ativos={filtrosAtivos} />
+        </span>
       </div>
 
-      {/* filtros comuns */}
-      {!vazio && filtrosAbertos && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Período</span>
-          <DateIn value={de} onChange={setDe} />
-          <span className="text-muted">até</span>
-          <DateIn value={ate} onChange={setAte} />
-          {origens.length > 1 && <MultiSelect label="Canal" opcoes={origens} value={selOrigem} onChange={setSelOrigem} />}
-          {view !== 'titulos' && (
-            <div className="ml-1 flex items-center gap-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Ver por</span>
-              <Toggle valor={gran} set={setGran} ops={[['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês']]} />
+      <PainelOpcoes aberto={painelAberto} onClose={() => setPainelAberto(false)}>
+        {!vazio && (
+          <SecaoPainel titulo="Filtros">
+            <div>
+              <p className="mb-1.5 text-[12px] font-medium text-muted">Período</p>
+              <div className="flex items-center gap-1.5 text-[12px]">
+                <DateIn value={de} onChange={setDe} />
+                <span className="text-muted">até</span>
+                <DateIn value={ate} onChange={setAte} />
+              </div>
             </div>
+            {origens.length > 1 && <MultiSelect label="Canal" opcoes={origens} value={selOrigem} onChange={setSelOrigem} />}
+            {view !== 'titulos' && (
+              <div>
+                <p className="mb-1.5 text-[12px] font-medium text-muted">Ver por</p>
+                <Toggle valor={gran} set={setGran} ops={[['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês']]} />
+              </div>
+            )}
+          </SecaoPainel>
+        )}
+
+        {isAdmin && (
+          <SecaoPainel titulo="Ajustes">
+            <button onClick={() => setEditAbertura(true)} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold text-ink transition hover:bg-paper" title="Definir o saldo de caixa de abertura (ponto de partida do fluxo).">
+              Saldo de abertura
+            </button>
+            <button onClick={() => setEditCat(true)} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold text-ink transition hover:bg-paper" title="Associar cada fornecedor a uma categoria de despesa.">
+              Categorias
+            </button>
+          </SecaoPainel>
+        )}
+
+        <SecaoPainel titulo="Base de dados">
+          <button onClick={baixarBase} disabled={busy || vazio} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold text-ink transition hover:bg-paper disabled:opacity-50" title="Baixar em Excel os títulos filtrados">
+            Baixar
+          </button>
+          {isAdmin && (
+            <button onClick={() => fileRef.current?.click()} disabled={busy} className="w-full rounded-lg bg-ink px-3 py-2 text-[12px] font-bold text-white shadow-brand transition hover:brightness-125 disabled:opacity-50" title="Enviar o Excel de Lançamentos Financeiros do Foodpro (Vendas ou Distribuidora). Substitui todo o canal do arquivo.">
+              {busy ? 'Processando…' : 'Atualizar base'}
+            </button>
           )}
-        </div>
-      )}
+          {isAdmin && <GuiaUpload compact {...GUIA_CAIXA_TITULOS} className="w-full justify-center" />}
+        </SecaoPainel>
+      </PainelOpcoes>
 
       {erro && <Alerta tipo="erro" texto={erro} onClose={() => setErro(null)} />}
       {aviso && <Alerta tipo="ok" texto={aviso} onClose={() => setAviso(null)} />}
@@ -1181,7 +1185,7 @@ function ProjetadoView() {
   const [editCat, setEditCat] = useState(false)
   const [editAbertura, setEditAbertura] = useState(false)
   const [editFixos, setEditFixos] = useState(false)
-  const [filtrosAbertos, setFiltrosAbertos] = useState(true)
+  const [painelAberto, setPainelAberto] = useState(false)
   const [comp, setComp] = useState<CompProj | null>(null)
 
   useEffect(() => { setDe((prev) => prev || hoje) }, [hoje])
@@ -1463,65 +1467,68 @@ function ProjetadoView() {
   }
 
   const vazio = !loading && rows.length === 0 && fixos.length === 0
+  const filtrosAtivos = (selOrigem !== null ? 1 : 0) + (de || ate ? 1 : 0)
 
   if (loading) return <div className="grid place-items-center py-24 text-sm text-muted">Carregando projeção…</div>
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        {filtrosAbertos ? (
-          <Toggle valor={view} set={setView} ops={[['fluxo', 'Fluxo Projetado'], ['indicadores', 'Indicadores'], ['titulos', 'Títulos']]} />
-        ) : (
+        {vazio ? (
           <span className="text-sm font-semibold text-ink">Fluxo de Caixa Projetado</span>
+        ) : (
+          <Toggle valor={view} set={setView} ops={[['fluxo', 'Fluxo Projetado'], ['indicadores', 'Indicadores'], ['titulos', 'Títulos']]} />
         )}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {filtrosAbertos && (
-            <>
-              {isAdmin && (
-                <button onClick={() => setEditAbertura(true)} className="rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold text-ink transition hover:bg-paper" title="Definir o saldo de caixa de partida da projeção (independente do Realizado).">
-                  Saldo de abertura
-                </button>
-              )}
-              {isAdmin && (
-                <button onClick={() => setEditFixos(true)} className="rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold text-ink transition hover:bg-paper" title="Cadastrar entradas e saídas fixas que se repetem todo mês.">
-                  Lançamentos fixos
-                </button>
-              )}
-              {isAdmin && (
-                <button onClick={() => setEditCat(true)} className="rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold text-ink transition hover:bg-paper" title="Associar cada participante a uma categoria de despesa (de-para próprio do Projetado).">
-                  Categorias
-                </button>
-              )}
-              {isAdmin && (
-                <button onClick={() => fileRef.current?.click()} disabled={busy} className="rounded-lg bg-ink px-3 py-2 text-[12px] font-bold text-white shadow-brand transition hover:brightness-125 disabled:opacity-50" title="Enviar o Excel 'Fluxo de Caixa Orçado' do Foodpro (títulos em aberto). Substitui toda a base projetada.">
-                  {busy ? 'Processando…' : 'Atualizar base'}
-                </button>
-              )}
-              {isAdmin && (
-                <GuiaUpload compact {...GUIA_CAIXA_PROJETADO_FOODPRO} />
-              )}
-            </>
-          )}
-          <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = '' }} />
-          {!vazio && <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />}
-        </div>
+        <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = '' }} />
+        <span className="ml-auto">
+          <BotaoOpcoes onClick={() => setPainelAberto(true)} ativos={filtrosAtivos} />
+        </span>
       </div>
 
-      {!vazio && filtrosAbertos && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-muted" title='O que já está "Atrasado" sempre aparece, independente do período escolhido.'>Período</span>
-          <DateIn value={de || hoje} onChange={setDe} />
-          <span className="text-muted">até</span>
-          <DateIn value={ate || horizontePadrao} onChange={setAte} />
-          {origens.length > 1 && <MultiSelect label="Canal" opcoes={origens} value={selOrigem} onChange={setSelOrigem} />}
-          {view !== 'titulos' && (
-            <div className="ml-1 flex items-center gap-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Ver por</span>
-              <Toggle valor={gran} set={setGran} ops={[['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês']]} />
+      <PainelOpcoes aberto={painelAberto} onClose={() => setPainelAberto(false)}>
+        {!vazio && (
+          <SecaoPainel titulo="Filtros">
+            <div>
+              <p className="mb-1.5 text-[12px] font-medium text-muted" title='O que já está "Atrasado" sempre aparece, independente do período escolhido.'>Período</p>
+              <div className="flex items-center gap-1.5 text-[12px]">
+                <DateIn value={de || hoje} onChange={setDe} />
+                <span className="text-muted">até</span>
+                <DateIn value={ate || horizontePadrao} onChange={setAte} />
+              </div>
             </div>
+            {origens.length > 1 && <MultiSelect label="Canal" opcoes={origens} value={selOrigem} onChange={setSelOrigem} />}
+            {view !== 'titulos' && (
+              <div>
+                <p className="mb-1.5 text-[12px] font-medium text-muted">Ver por</p>
+                <Toggle valor={gran} set={setGran} ops={[['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês']]} />
+              </div>
+            )}
+          </SecaoPainel>
+        )}
+
+        {isAdmin && (
+          <SecaoPainel titulo="Ajustes">
+            <button onClick={() => setEditAbertura(true)} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold text-ink transition hover:bg-paper" title="Definir o saldo de caixa de partida da projeção (independente do Realizado).">
+              Saldo de abertura
+            </button>
+            <button onClick={() => setEditFixos(true)} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold text-ink transition hover:bg-paper" title="Cadastrar entradas e saídas fixas que se repetem todo mês.">
+              Lançamentos fixos
+            </button>
+            <button onClick={() => setEditCat(true)} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold text-ink transition hover:bg-paper" title="Associar cada participante a uma categoria de despesa (de-para próprio do Projetado).">
+              Categorias
+            </button>
+          </SecaoPainel>
+        )}
+
+        <SecaoPainel titulo="Base de dados">
+          {isAdmin && (
+            <button onClick={() => fileRef.current?.click()} disabled={busy} className="w-full rounded-lg bg-ink px-3 py-2 text-[12px] font-bold text-white shadow-brand transition hover:brightness-125 disabled:opacity-50" title="Enviar o Excel 'Fluxo de Caixa Orçado' do Foodpro (títulos em aberto). Substitui toda a base projetada.">
+              {busy ? 'Processando…' : 'Atualizar base'}
+            </button>
           )}
-        </div>
-      )}
+          {isAdmin && <GuiaUpload compact {...GUIA_CAIXA_PROJETADO_FOODPRO} className="w-full justify-center" />}
+        </SecaoPainel>
+      </PainelOpcoes>
 
       {erro && <Alerta tipo="erro" texto={erro} onClose={() => setErro(null)} />}
       {aviso && <Alerta tipo="ok" texto={aviso} onClose={() => setAviso(null)} />}
