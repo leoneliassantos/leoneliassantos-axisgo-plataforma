@@ -348,6 +348,15 @@ export function Vendas() {
     }
     const bkeys = Array.from(bmap.keys()).sort()
     const serie = bkeys.map((k) => bmap.get(k)!)
+    // No modo Semana, o balde é rotulado pela segunda-feira de referência, que
+    // pode cair no ano anterior (ex.: 01/01 numa quinta → semana começa 29/12).
+    // Os dados já estão filtrados (só entram datas dentro do período), então
+    // cravamos o rótulo da primeira semana na data inicial do filtro para não
+    // parecer que o gráfico traz dias fora do período.
+    if (serie.length && de && bkeys[0] < de) {
+      const [, mm, dd] = de.split('-')
+      serie[0].label = `${dd}/${mm}`
+    }
 
     // agregação genérica por chave
     const agrupar = (key: (r: Venda) => string) => {
