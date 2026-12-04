@@ -863,9 +863,9 @@ function ProjetadoView() {
       ) : view === 'indicadores' ? (
         <IndicadoresProjetado f={fluxo} abertura={aberturaData || hoje} />
       ) : view === 'reagendados' ? (
-        <ReagendadosView reags={reags} chavesAtivas={chavesAtivas} isAdmin={isAdmin} onDesfazer={excluirReagendamento} />
+        <ReagendadosView reags={reags} chavesAtivas={chavesAtivas} isAdmin={isAdmin} onDesfazer={excluirReagendamento} onOk={setAviso} onErro={setErro} />
       ) : (
-        <TitulosViewProjetado rows={titulosFiltrados} hoje={hoje} categorias={categorias} selCat={selCat} setSelCat={setSelCat} isAdmin={isAdmin} onReagendar={setReagendando} />
+        <TitulosViewProjetado rows={titulosFiltrados} hoje={hoje} categorias={categorias} selCat={selCat} setSelCat={setSelCat} isAdmin={isAdmin} onReagendar={setReagendando} onDesfazer={excluirReagendamento} />
       )}
 
       {editAbertura && <ModalAberturaProjetado data={aberturaData || hoje} valor={aberturaValor} onSalvar={salvarAbertura} onClose={() => setEditAbertura(false)} />}
@@ -998,7 +998,7 @@ function ModalComposicao({ comp, isAdmin, onReagendar, onDesfazer, onClose }: {
                   <td className="px-3 py-1.5 text-ink">
                     {it.nome}
                     {it.fonte === 'fixo' && <span className="ml-1 rounded bg-paper px-1 text-[10px] text-muted">fixo</span>}
-                    {it.t?.reagendado && <span className="ml-1.5 cursor-help rounded bg-amber-100 px-1 text-[10px] font-bold text-amber-800" title={`Reagendado de ${br(it.t.vencimentoOriginal)} para ${br(it.t.vencimento)}.`}>↻</span>}
+                    {it.t?.reagendado && <span className="ml-1.5 cursor-help rounded bg-amber-100 px-1 text-[10px] font-bold text-amber-800" title={`Reagendado de ${br(it.t.vencimentoOriginal)} para ${br(it.t.vencimento)}. Lembre de atualizar o Bling.`}>↻</span>}
                   </td>
                   <td className="px-3 py-1.5 text-muted">{br(it.data)}</td>
                   <td className="px-3 py-1.5 text-muted">{it.canal}</td>
@@ -1244,9 +1244,9 @@ function DonutDespesas({ itens }: { itens: { nome: string; valor: number }[] }) 
 }
 
 /* ============================ TÍTULOS Projetado (lista) ============================ */
-function TitulosViewProjetado({ rows, hoje, categorias, selCat, setSelCat, isAdmin, onReagendar }: {
+function TitulosViewProjetado({ rows, hoje, categorias, selCat, setSelCat, isAdmin, onReagendar, onDesfazer }: {
   rows: TituloProj[]; hoje: string; categorias: string[]; selCat: Set<string> | null; setSelCat: (s: Set<string> | null) => void
-  isAdmin: boolean; onReagendar: (t: TituloProj) => void
+  isAdmin: boolean; onReagendar: (t: TituloProj) => void; onDesfazer: (chave: string) => void
 }) {
   const LIM = 800
   const totais = useMemo(() => {
@@ -1290,15 +1290,16 @@ function TitulosViewProjetado({ rows, hoje, categorias, selCat, setSelCat, isAdm
                   <td className="px-3 py-1.5"><span className={r.categoria ? 'text-ink' : 'text-muted'}>{r.categoria || SEM_CAT}</span></td>
                   <td className="px-3 py-1.5 text-right text-ink">
                     {br(r.vencimento)}
-                    {r.reagendado && <span className="ml-1 text-[11px] text-amber-700" title={`Reagendado de ${br(r.vencimentoOriginal)}`}>⟳</span>}
+                    {r.reagendado && <span className="ml-1 text-[11px] text-amber-700" title={`Reagendado de ${br(r.vencimentoOriginal)} para ${br(r.vencimento)}. Lembre de atualizar o Bling.`}>⟳</span>}
                   </td>
                   <td className="px-3 py-1.5 text-right font-semibold" style={{ color: ent ? COR_IN : COR_OUT }}>{ent ? '' : '−'}{fmt2(r.valor)}</td>
                   <td className="px-3 py-1.5 text-center">
                     <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={atrasado ? { background: '#fef3c7', color: '#92400e' } : { background: '#dbeafe', color: '#1e40af' }}>{atrasado ? 'Atrasado' : 'A vencer'}</span>
                   </td>
                   {isAdmin && (
-                    <td className="px-3 py-1.5 text-center">
+                    <td className="whitespace-nowrap px-3 py-1.5 text-center">
                       <button onClick={() => onReagendar(r)} className="text-[11px] font-semibold text-ink underline hover:opacity-70">{r.reagendado ? 'editar' : 'reagendar'}</button>
+                      {r.reagendado && <button onClick={() => onDesfazer(r.chave)} className="ml-2 text-[11px] font-semibold text-red-700 underline hover:opacity-70">desfazer</button>}
                     </td>
                   )}
                 </tr>
@@ -1533,17 +1534,39 @@ function ModalReagendar({ titulo, onSalvar, onClose }: {
 }
 
 /* ============================ REAGENDADOS (aba admin) ============================ */
-function ReagendadosView({ reags, chavesAtivas, isAdmin, onDesfazer }: {
+function ReagendadosView({ reags, chavesAtivas, isAdmin, onDesfazer, onOk, onErro }: {
   reags: Reagendamento[]; chavesAtivas: Set<string>; isAdmin: boolean; onDesfazer: (chave: string) => void
+  onOk: (s: string) => void; onErro: (s: string) => void
 }) {
   const lista = useMemo(() => [...reags].sort((a, b) => a.dataNova.localeCompare(b.dataNova)), [reags])
-  if (!reags.length) return <div className="rounded-xl border border-line bg-surface p-12 text-center text-muted">Nenhum título reagendado. Na aba <b>Títulos</b>, clique em <b>reagendar</b> para mover a data de um vencimento na projeção.</div>
+  const total = useMemo(() => lista.reduce((s, r) => s + r.valor, 0), [lista])
+  if (!reags.length) return <div className="rounded-xl border border-line bg-surface p-12 text-center text-muted">Nenhum título reagendado. Na aba <b>Títulos</b> (ou clicando num valor da matriz), use <b>reagendar</b> para mover a data de um vencimento na projeção.</div>
   const ativos = lista.filter((r) => chavesAtivas.has(r.chave)).length
+
+  async function copiar() {
+    const head = ['Tipo', 'Participante', 'Documento', 'Valor', 'Data original', 'Data nova', 'Motivo', 'Alterado por', 'Status']
+    const linhas = lista.map((r) => [
+      r.tipo === 'entrada' ? 'Entrada' : 'Saída', r.participante, r.numero || '',
+      fmt2(r.valor), br(r.dataOriginal), br(r.dataNova), r.motivo, r.usuario,
+      chavesAtivas.has(r.chave) ? 'Pendente no Bling' : 'Resolvido',
+    ])
+    const tsv = [head, ...linhas].map((l) => l.join('\t')).join('\n')
+    try {
+      await navigator.clipboard.writeText(tsv)
+      onOk('Relatório copiado — cole numa planilha para atualizar o Bling.')
+    } catch {
+      onErro('Não consegui copiar automaticamente. Selecione a tabela manualmente.')
+    }
+  }
+
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2 text-[12px]">
-        <p className="max-w-3xl text-muted">Mudanças de data feitas manualmente. <b className="text-amber-700">Ativo</b> = ainda valendo na base atual; <b className="text-muted">Resolvido</b> = o título saiu da base (pago ou já ajustado no Bling) — pode desfazer para limpar.</p>
-        <span className="ml-auto whitespace-nowrap text-muted">Ativos: <b className="text-ink">{ativos}</b> · Resolvidos: <b className="text-ink">{lista.length - ativos}</b></span>
+        <p className="max-w-2xl text-muted"><b className="text-amber-700">Pendente no Bling</b> = você mudou a data aqui, mas o Bling ainda tem a antiga (atualize o Bling). <b className="text-muted">Resolvido</b> = o título saiu da base (pago ou já ajustado no Bling).</p>
+        <div className="ml-auto flex items-center gap-3 whitespace-nowrap">
+          <span className="text-muted">Pendentes: <b style={{ color: '#92400e' }}>{ativos}</b> · Resolvidos: <b className="text-ink">{lista.length - ativos}</b> · Total: <b className="text-ink">{reais(total)}</b></span>
+          <button onClick={copiar} className="rounded-lg border border-line bg-surface px-3 py-1.5 text-[12px] font-bold text-ink transition hover:bg-paper" title="Copiar como tabela (TSV) para colar numa planilha e atualizar o Bling.">Copiar / Exportar</button>
+        </div>
       </div>
       <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-card">
         <table className="w-full text-left text-[12px]">
@@ -1573,7 +1596,7 @@ function ReagendadosView({ reags, chavesAtivas, isAdmin, onDesfazer }: {
                   <td className="px-3 py-1.5 max-w-[200px] truncate text-muted" title={r.motivo}>{r.motivo || '—'}</td>
                   <td className="px-3 py-1.5 text-muted">{r.usuario || '—'}</td>
                   <td className="px-3 py-1.5 text-center">
-                    <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={ativo ? { background: '#fef3c7', color: '#92400e' } : { background: '#eef1f6', color: '#64748b' }}>{ativo ? 'Ativo' : 'Resolvido'}</span>
+                    <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={ativo ? { background: '#fef3c7', color: '#92400e' } : { background: '#eef1f6', color: '#64748b' }}>{ativo ? 'Pendente no Bling' : 'Resolvido'}</span>
                   </td>
                   {isAdmin && (
                     <td className="px-3 py-1.5 text-right">
