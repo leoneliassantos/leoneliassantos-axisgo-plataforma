@@ -1,5 +1,5 @@
 import { CobrancaFechamento, type AdapterCobranca, type LinhaFechamento } from './CobrancaFechamento'
-import { setOficinaValorCobrado, setOficinaFechamento } from './data'
+import { setOficinaValorCobrado, setOficinaFechamento, setOficinaIgnorada } from './data'
 
 const adapter: AdapterCobranca = {
   eyebrow: 'Operações · Cobrança',
@@ -15,7 +15,9 @@ const adapter: AdapterCobranca = {
     const out: LinhaFechamento[] = []
     for (const p of pedidos) for (const it of p.produtos) {
       const of = it.oficina
-      if (!of || (!of.fornecedorId && !of.valorUnitario && !of.mesFechamento)) continue
+      // Só entra na Cobrança quando tem fornecedor + quantidade + data de envio
+      // (o valor pode ser 0). Isso tira da tela o legado sem essas 3 informações.
+      if (!of || !of.fornecedorId || !it.qtd || !of.dataEnvio) continue
       out.push({
         key: it.id,
         produtoId: it.id,
@@ -30,6 +32,7 @@ const adapter: AdapterCobranca = {
         dataEnvio: of.dataEnvio,
         dataPedido: p.dataPedido,
         status: of.status ?? 'aberto',
+        ignorada: of.cobrancaIgnorada,
         valorCobrado: of.valorCobrado ?? null,
         conciliadoPor: of.conciliadoPor ?? '',
         conciliadoEm: of.conciliadoEm ?? '',
@@ -41,6 +44,7 @@ const adapter: AdapterCobranca = {
   },
   salvarValorCobrado: (l, v) => setOficinaValorCobrado(l.produtoId, v),
   salvarStatus: (linhas, patch) => setOficinaFechamento(linhas.map((l) => l.produtoId), patch),
+  salvarIgnorar: (linhas, ignorada) => setOficinaIgnorada(linhas.map((l) => l.produtoId), ignorada),
 }
 
 export function CobrancaOficinas() {

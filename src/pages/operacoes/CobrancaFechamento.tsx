@@ -25,6 +25,7 @@ export interface LinhaFechamento {
   dataEnvio: string
   dataPedido: string
   status: StatusFechamento
+  ignorada: boolean        // true = tirado da Cobrança (limpeza de legados)
   valorCobrado: number | null
   conciliadoPor: string
   conciliadoEm: string
@@ -45,10 +46,11 @@ export interface AdapterCobranca {
   montarLinhas: (pedidos: Pedido[], cadastros: Cadastros) => LinhaFechamento[]
   salvarValorCobrado: (linha: LinhaFechamento, valor: number | null) => Promise<void>
   salvarStatus: (linhas: LinhaFechamento[], patch: FechamentoPatch) => Promise<void>
+  salvarIgnorar: (linhas: LinhaFechamento[], ignorada: boolean) => Promise<void>
 }
 
-type Acao = 'analise' | 'oficial' | 'reabrir'
-type StatusFiltro = StatusFechamento | 'todos'
+type Acao = 'analise' | 'oficial' | 'reabrir' | 'ignorar' | 'restaurar'
+type StatusFiltro = StatusFechamento | 'todos' | 'ignorados'
 
 const STATUS_LABEL: Record<StatusFechamento, string> = {
   aberto: 'Aberto',
@@ -61,9 +63,9 @@ const STATUS_CLASSE: Record<StatusFechamento, string> = {
   fechado: 'bg-pos/10 text-pos border border-pos/30',
 }
 
-// Data de referência da cobrança = quando a peça foi ENVIADA para a oficina/logomarca.
-// Fallback para a data do pedido só quando o envio não foi registrado, para o item
-// não sumir do período (a cobrança acontece no envio, não na criação do pedido).
+// Data de referência da cobrança = quando a peça foi ENVIADA para a oficina/logomarca
+// (a cobrança acontece no envio, não na criação do pedido). A data de envio é
+// obrigatória para o item aparecer (ver adapters), então sempre existe aqui.
 const dataRef = (l: LinhaFechamento) => l.dataEnvio || l.dataPedido
 
 export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
@@ -72,6 +74,7 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
   const canConciliar = role ? podeConciliar(role) : false
   const canOficial = role ? podeFecharOficial(role) : false
   const canReabrir = role ? podeReabrir(role) : false
+  const canIgnorar = canConciliar // quem concilia pode limpar legados (ignorar/restaurar)
 
   const [loading, setLoading] = useState(true)
   const [erro, setErro] = useState<string | null>(null)
@@ -126,11 +129,14 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
     const t = busca.trim().toLowerCase()
     return linhas
       .filter((l) => {
+        const verIgnorados = statusFiltro === 'ignorados'
+        // "Ignorados" mostra só os ignorados; os demais status escondem os ignorados.
+        if (verIgnorados ? !l.ignorada : l.ignorada) return false
         const d = dataRef(l)
         if (dataDe && (!d || d < dataDe)) return false
         if (dataAte && (!d || d > dataAte)) return false
         if (fornecedorId && l.fornecedorId !== fornecedorId) return false
-        if (statusFiltro !== 'todos' && l.status !== statusFiltro) return false
+        if (!verIgnorados && statusFiltro !== 'todos' && l.status !== statusFiltro) return false
         if (t && ![l.fornecedor, l.cliente, l.peca, l.tipo ?? ''].join(' ').toLowerCase().includes(t)) return false
         return true
       })
@@ -149,7 +155,7 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
     return null
   }, [canConciliar, canOficial, canReabrir])
 
-  const selecionaveis = useMemo(() => visiveis.filter((l) => acaoDaLinha(l)), [visiveis, acaoDaLinha])
+  const selecionaveis = useMemo(() => visiveis.filter((l) => acaoDaLinha(l) || canIgnorar), [visiveis, acaoDaLinha, canIgnorar])
   const selecionadas = useMemo(() => visiveis.filter((l) => sel.has(l.key)), [visiveis, sel])
 
   const porAcao = (acao: Acao) => selecionadas.filter((l) => acaoDaLinha(l) === acao)
@@ -192,15 +198,19 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
 
   async function executar() {
     if (!modal) return
-    const nome = user?.nome || 'Usuário'
-    const agora = new Date().toISOString()
-    const patch: FechamentoPatch =
-      modal.acao === 'analise' ? { status: 'em_analise', conciliadoPor: nome, conciliadoEm: agora }
-      : modal.acao === 'oficial' ? { status: 'fechado', fechadoPor: nome, fechadoEm: agora }
-      : { status: 'aberto', conciliadoPor: null, conciliadoEm: null, fechadoPor: null, fechadoEm: null }
     setSalvando(true)
     try {
-      await adapter.salvarStatus(modal.linhas, patch)
+      if (modal.acao === 'ignorar' || modal.acao === 'restaurar') {
+        await adapter.salvarIgnorar(modal.linhas, modal.acao === 'ignorar')
+      } else {
+        const nome = user?.nome || 'Usuário'
+        const agora = new Date().toISOString()
+        const patch: FechamentoPatch =
+          modal.acao === 'analise' ? { status: 'em_analise', conciliadoPor: nome, conciliadoEm: agora }
+          : modal.acao === 'oficial' ? { status: 'fechado', fechadoPor: nome, fechadoEm: agora }
+          : { status: 'aberto', conciliadoPor: null, conciliadoEm: null, fechadoPor: null, fechadoEm: null }
+        await adapter.salvarStatus(modal.linhas, patch)
+      }
       setModal(null)
       await carregar()
     } catch (e) {
@@ -285,6 +295,7 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
               <option value="em_analise">Em análise</option>
               <option value="fechado">Fechados</option>
               <option value="todos">Todos</option>
+              {canIgnorar && <option value="ignorados">Ignorados</option>}
             </select>
           </div>
           <div className="relative min-w-[180px] flex-1">
@@ -315,17 +326,30 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
             <b className={`tabular-nums ${resumoSel.dif > 0 ? 'text-neg' : resumoSel.dif < 0 ? 'text-pos' : 'text-muted'}`}>{fmtBRL(resumoSel.dif)}</b>
           </div>
           <div className="flex flex-wrap gap-2">
-            {canConciliar && (
-              <button type="button" disabled={porAcao('analise').length === 0} onClick={() => setModal({ acao: 'analise', linhas: porAcao('analise') })}
-                className="rounded-lg bg-ink px-3 py-2 text-sm font-semibold text-surface transition hover:bg-ink/90 disabled:opacity-40">Fechar {adapter.entidade}</button>
-            )}
-            {canOficial && (
-              <button type="button" disabled={porAcao('oficial').length === 0} onClick={() => setModal({ acao: 'oficial', linhas: porAcao('oficial') })}
-                className="rounded-lg bg-pos px-3 py-2 text-sm font-semibold text-white transition hover:brightness-110 disabled:opacity-40">Fechamento oficial</button>
-            )}
-            {canReabrir && (
-              <button type="button" disabled={porAcao('reabrir').length === 0} onClick={() => setModal({ acao: 'reabrir', linhas: porAcao('reabrir') })}
-                className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink transition hover:bg-paper disabled:opacity-40">Reabrir</button>
+            {statusFiltro === 'ignorados' ? (
+              canIgnorar && (
+                <button type="button" disabled={selecionadas.length === 0} onClick={() => setModal({ acao: 'restaurar', linhas: selecionadas })}
+                  className="rounded-lg bg-ink px-3 py-2 text-sm font-semibold text-surface transition hover:bg-ink/90 disabled:opacity-40">Restaurar para a Cobrança</button>
+              )
+            ) : (
+              <>
+                {canConciliar && (
+                  <button type="button" disabled={porAcao('analise').length === 0} onClick={() => setModal({ acao: 'analise', linhas: porAcao('analise') })}
+                    className="rounded-lg bg-ink px-3 py-2 text-sm font-semibold text-surface transition hover:bg-ink/90 disabled:opacity-40">Fechar {adapter.entidade}</button>
+                )}
+                {canOficial && (
+                  <button type="button" disabled={porAcao('oficial').length === 0} onClick={() => setModal({ acao: 'oficial', linhas: porAcao('oficial') })}
+                    className="rounded-lg bg-pos px-3 py-2 text-sm font-semibold text-white transition hover:brightness-110 disabled:opacity-40">Fechamento oficial</button>
+                )}
+                {canReabrir && (
+                  <button type="button" disabled={porAcao('reabrir').length === 0} onClick={() => setModal({ acao: 'reabrir', linhas: porAcao('reabrir') })}
+                    className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-ink transition hover:bg-paper disabled:opacity-40">Reabrir</button>
+                )}
+                {canIgnorar && (
+                  <button type="button" disabled={selecionadas.length === 0} onClick={() => setModal({ acao: 'ignorar', linhas: selecionadas })}
+                    className="rounded-lg border border-line px-3 py-2 text-sm font-semibold text-muted transition hover:bg-paper disabled:opacity-40" title="Tirar da Cobrança (limpeza de legados). Reversível em Status → Ignorados.">Ignorar</button>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -358,7 +382,7 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
             </thead>
             <tbody>
               {visiveis.map((l) => {
-                const podeAgir = acaoDaLinha(l) !== null
+                const podeAgir = acaoDaLinha(l) !== null || canIgnorar
                 const editavel = l.status === 'aberto' && canConciliar
                 const vc = valorCobradoDe(l)
                 const dif = vc != null ? vc - l.valorTotal : null
@@ -418,7 +442,9 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
         <Modal
           title={modal.acao === 'analise' ? `Fechar ${adapter.entidade} — enviar para análise`
             : modal.acao === 'oficial' ? 'Fechamento oficial'
-            : 'Reabrir cobrança'}
+            : modal.acao === 'reabrir' ? 'Reabrir cobrança'
+            : modal.acao === 'ignorar' ? 'Ignorar da Cobrança'
+            : 'Restaurar para a Cobrança'}
           onClose={() => setModal(null)}
           footer={<>
             <BtnGhost type="button" onClick={() => setModal(null)} disabled={salvando}>Cancelar</BtnGhost>
@@ -429,6 +455,8 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
             {modal.acao === 'analise' && <>Você vai conciliar e enviar <b>{modal.linhas.length}</b> item(ns) para <b>análise da Diretoria</b>.</>}
             {modal.acao === 'oficial' && <>Você vai dar o <b>fechamento oficial</b> em <b>{modal.linhas.length}</b> item(ns). Esse é o valor que será pago.</>}
             {modal.acao === 'reabrir' && <>Você vai <b>reabrir</b> <b>{modal.linhas.length}</b> item(ns), voltando ao status <b>Aberto</b> (os registros de conciliação/fechamento serão limpos).</>}
+            {modal.acao === 'ignorar' && <>Você vai <b>tirar da Cobrança</b> <b>{modal.linhas.length}</b> item(ns) (limpeza de legados). Eles somem da tela, <b>não são apagados</b> do pedido, e podem voltar depois em <b>Status → Ignorados</b>.</>}
+            {modal.acao === 'restaurar' && <>Você vai <b>trazer de volta</b> <b>{modal.linhas.length}</b> item(ns) para a Cobrança.</>}
           </p>
           <div className="mt-3 rounded-lg border border-line bg-paper px-3 py-2 text-sm">
             <div className="flex justify-between"><span className="text-muted">Nosso valor</span><b className="tabular-nums">{fmtBRL(modal.linhas.reduce((s, l) => s + l.valorTotal, 0))}</b></div>

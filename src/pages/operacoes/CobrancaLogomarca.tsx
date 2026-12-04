@@ -1,5 +1,5 @@
 import { CobrancaFechamento, type AdapterCobranca, type LinhaFechamento } from './CobrancaFechamento'
-import { setLogoValorCobrado, setLogoFechamento, type TipoLogo } from './data'
+import { setLogoValorCobrado, setLogoFechamento, setLogoIgnorada, type TipoLogo } from './data'
 
 const adapter: AdapterCobranca = {
   eyebrow: 'Operações · Cobrança',
@@ -15,7 +15,9 @@ const adapter: AdapterCobranca = {
     const out: LinhaFechamento[] = []
     for (const p of pedidos) for (const it of p.produtos) {
       for (const lg of it.logos) {
-        if (!lg || (!lg.fornecedorId && !lg.valorUnitario && !lg.mesFechamento)) continue
+        // Só entra na Cobrança quando tem fornecedor + quantidade + data de envio
+        // (o valor pode ser 0 — a tabela de preço da logomarca ainda não existe).
+        if (!lg || !lg.fornecedorId || !it.qtd || !lg.dataEnvio) continue
         out.push({
           key: `${it.id}|${lg.tipo}`,
           produtoId: it.id,
@@ -31,6 +33,7 @@ const adapter: AdapterCobranca = {
           dataEnvio: lg.dataEnvio,
           dataPedido: p.dataPedido,
           status: lg.status ?? 'aberto',
+          ignorada: lg.cobrancaIgnorada,
           valorCobrado: lg.valorCobrado ?? null,
           conciliadoPor: lg.conciliadoPor ?? '',
           conciliadoEm: lg.conciliadoEm ?? '',
@@ -43,6 +46,7 @@ const adapter: AdapterCobranca = {
   },
   salvarValorCobrado: (l, v) => setLogoValorCobrado(l.produtoId, l.tipo as TipoLogo, v),
   salvarStatus: (linhas, patch) => setLogoFechamento(linhas.map((l) => ({ produtoId: l.produtoId, tipo: l.tipo as TipoLogo })), patch),
+  salvarIgnorar: (linhas, ignorada) => setLogoIgnorada(linhas.map((l) => ({ produtoId: l.produtoId, tipo: l.tipo as TipoLogo })), ignorada),
 }
 
 export function CobrancaLogomarca() {
