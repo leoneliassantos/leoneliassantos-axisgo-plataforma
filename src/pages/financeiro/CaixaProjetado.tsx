@@ -533,14 +533,14 @@ function ProjetadoView() {
     // pago fica em "Atrasado" (só visual, isolado do saldo). A projeção corre dela em diante.
     const abertura = aberturaData || hoje
     const deFiltro = de || abertura
-    type Ev = { date: string; valor: number; tipo: 'entrada' | 'saida'; canal: string; quem: string; categoria: string; atrasado: boolean; numero: string; item: string; fonte: 'titulo' | 'fixo' }
+    type Ev = { date: string; valor: number; tipo: 'entrada' | 'saida'; canal: string; quem: string; categoria: string; atrasado: boolean; numero: string; item: string; fonte: 'titulo' | 'fixo'; t?: TituloProj }
     const eventos: Ev[] = []
     for (const r of rows) {
       if (!origemOk(r.origem)) continue
       eventos.push({
         date: r.vencimento, valor: r.valor, tipo: r.tipo, canal: r.origem, quem: r.participante || '(sem nome)',
         categoria: r.tipo === 'saida' ? (r.categoria || SEM_CAT) : '', atrasado: r.vencimento < abertura,
-        numero: r.numero || '', item: r.item || '', fonte: 'titulo',
+        numero: r.numero || '', item: r.item || '', fonte: 'titulo', t: r,
       })
     }
     if (origemOk('Lançamentos fixos')) {
@@ -604,7 +604,7 @@ function ProjetadoView() {
     }
     // Lista detalhada dos lançamentos (com a coluna a que cada um pertence) — usada para
     // abrir a "composição" ao clicar numa célula de valor na matriz.
-    const eventosDet = dentro.map((e) => ({ colKey: bucketKey(e), tipo: e.tipo, canal: e.canal, categoria: e.categoria || SEM_CAT, quem: e.quem, date: e.date, valor: e.valor, numero: e.numero, item: e.item, fonte: e.fonte }))
+    const eventosDet = dentro.map((e) => ({ colKey: bucketKey(e), tipo: e.tipo, canal: e.canal, categoria: e.categoria || SEM_CAT, quem: e.quem, date: e.date, valor: e.valor, numero: e.numero, item: e.item, fonte: e.fonte, t: e.t }))
     return { cols, entradaRows, despesaRows, totalEntradas, totalSaidas, fluxoOp, saldoInicial, saldoFinal, eventos: eventosDet }
   }, [rows, fixos, de, ate, horizontePadrao, gran, origemOk, selCat, aberturaValor, aberturaData, hoje])
 
@@ -871,7 +871,7 @@ function ProjetadoView() {
       {editAbertura && <ModalAberturaProjetado data={aberturaData || hoje} valor={aberturaValor} onSalvar={salvarAbertura} onClose={() => setEditAbertura(false)} />}
       {editCat && <ModalCategoriasProjetado rows={rows} catMap={catMap} categorias={categorias.filter((c) => c !== SEM_CAT)} onSalvar={salvarCategorias} onClose={() => setEditCat(false)} />}
       {editFixos && <ModalLancamentosFixos fixos={fixos} categorias={categorias.filter((c) => c !== SEM_CAT)} onSalvar={salvarFixo} onExcluir={excluirFixo} onClose={() => setEditFixos(false)} />}
-      {comp && <ModalComposicao comp={comp} onClose={() => setComp(null)} />}
+      {comp && <ModalComposicao comp={comp} isAdmin={isAdmin} onReagendar={setReagendando} onDesfazer={excluirReagendamento} onClose={() => setComp(null)} />}
       {reagendando && <ModalReagendar titulo={reagendando} onSalvar={salvarReagendamento} onClose={() => setReagendando(null)} />}
     </div>
   )
@@ -879,8 +879,8 @@ function ProjetadoView() {
 
 
 /* ============================ FLUXO Projetado (matriz) ============================ */
-type EvDet = { colKey: string; tipo: 'entrada' | 'saida'; canal: string; categoria: string; quem: string; date: string; valor: number; numero: string; item: string; fonte: 'titulo' | 'fixo' }
-type CompProj = { titulo: string; sub: string; total: number; itens: { nome: string; data: string; valor: number; canal: string; numero: string; fonte: string }[] }
+type EvDet = { colKey: string; tipo: 'entrada' | 'saida'; canal: string; categoria: string; quem: string; date: string; valor: number; numero: string; item: string; fonte: 'titulo' | 'fixo'; t?: TituloProj }
+type CompProj = { titulo: string; sub: string; total: number; itens: { nome: string; data: string; valor: number; canal: string; numero: string; fonte: string; t?: TituloProj }[] }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function FluxoViewProjetado({ f, abertura, onAbrir }: { f: any; abertura: string; onAbrir: (c: CompProj) => void }) {
   const [aberto, setAberto] = useState<Set<string>>(new Set())
@@ -893,7 +893,7 @@ function FluxoViewProjetado({ f, abertura, onAbrir }: { f: any; abertura: string
   // categoria ou fornecedor) naquela coluna (período) e envia para o modal.
   const abrir = (filtro: (e: EvDet) => boolean, titulo: string, colLabel: string) => {
     const itens = (f.eventos as EvDet[]).filter(filtro)
-      .map((e) => ({ nome: e.quem, data: e.date, valor: e.valor, canal: e.canal, numero: e.numero, fonte: e.fonte }))
+      .map((e) => ({ nome: e.quem, data: e.date, valor: e.valor, canal: e.canal, numero: e.numero, fonte: e.fonte, t: e.t }))
       .sort((a, b) => a.data.localeCompare(b.data) || b.valor - a.valor)
     onAbrir({ titulo, sub: colLabel, itens, total: itens.reduce((s, i) => s + i.valor, 0) })
   }
@@ -965,7 +965,9 @@ function FluxoViewProjetado({ f, abertura, onAbrir }: { f: any; abertura: string
   )
 }
 
-function ModalComposicao({ comp, onClose }: { comp: CompProj; onClose: () => void }) {
+function ModalComposicao({ comp, isAdmin, onReagendar, onDesfazer, onClose }: {
+  comp: CompProj; isAdmin: boolean; onReagendar: (t: TituloProj) => void; onDesfazer: (chave: string) => void; onClose: () => void
+}) {
   return (
     <Overlay onClose={onClose} wide>
       <div className="flex items-start justify-between gap-3">
@@ -987,16 +989,31 @@ function ModalComposicao({ comp, onClose }: { comp: CompProj; onClose: () => voi
                 <th className="px-3 py-2 text-left font-bold">Canal</th>
                 <th className="px-3 py-2 text-left font-bold">Nº doc.</th>
                 <th className="px-3 py-2 text-right font-bold">Valor</th>
+                {isAdmin && <th className="px-3 py-2 text-right font-bold" />}
               </tr>
             </thead>
             <tbody>
               {comp.itens.map((it, i) => (
                 <tr key={i} className="border-t border-line hover:bg-paper/60">
-                  <td className="px-3 py-1.5 text-ink">{it.nome}{it.fonte === 'fixo' && <span className="ml-1 rounded bg-paper px-1 text-[10px] text-muted">fixo</span>}</td>
+                  <td className="px-3 py-1.5 text-ink">
+                    {it.nome}
+                    {it.fonte === 'fixo' && <span className="ml-1 rounded bg-paper px-1 text-[10px] text-muted">fixo</span>}
+                    {it.t?.reagendado && <span className="ml-1.5 cursor-help rounded bg-amber-100 px-1 text-[10px] font-bold text-amber-800" title={`Reagendado de ${br(it.t.vencimentoOriginal)} para ${br(it.t.vencimento)}.`}>↻</span>}
+                  </td>
                   <td className="px-3 py-1.5 text-muted">{br(it.data)}</td>
                   <td className="px-3 py-1.5 text-muted">{it.canal}</td>
                   <td className="px-3 py-1.5 text-muted">{it.numero || '—'}</td>
                   <td className="px-3 py-1.5 text-right font-semibold tabular-nums text-ink">{`R$ ${fmt2(it.valor)}`}</td>
+                  {isAdmin && (
+                    <td className="whitespace-nowrap px-3 py-1.5 text-right">
+                      {it.t ? (
+                        <>
+                          <button onClick={() => onReagendar(it.t!)} className="text-[11px] font-semibold text-ink underline hover:opacity-70">reagendar</button>
+                          {it.t.reagendado && <button onClick={() => onDesfazer(it.t!.chave)} className="ml-2 text-[11px] font-semibold text-red-700 underline hover:opacity-70">desfazer</button>}
+                        </>
+                      ) : <span className="text-[11px] text-muted">—</span>}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -1004,6 +1021,7 @@ function ModalComposicao({ comp, onClose }: { comp: CompProj; onClose: () => voi
               <tr className="border-t-2 border-line bg-paper font-bold text-ink">
                 <td className="px-3 py-2" colSpan={4}>Total</td>
                 <td className="px-3 py-2 text-right tabular-nums">{`R$ ${fmt2(comp.total)}`}</td>
+                {isAdmin && <td className="px-3 py-2" />}
               </tr>
             </tfoot>
           </table>
