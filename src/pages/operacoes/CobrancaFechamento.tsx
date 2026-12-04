@@ -61,6 +61,11 @@ const STATUS_CLASSE: Record<StatusFechamento, string> = {
   fechado: 'bg-pos/10 text-pos border border-pos/30',
 }
 
+// Data de referência da cobrança = quando a peça foi ENVIADA para a oficina/logomarca.
+// Fallback para a data do pedido só quando o envio não foi registrado, para o item
+// não sumir do período (a cobrança acontece no envio, não na criação do pedido).
+const dataRef = (l: LinhaFechamento) => l.dataEnvio || l.dataPedido
+
 export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
   const { user } = useAuth()
   const role = user?.role
@@ -121,17 +126,18 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
     const t = busca.trim().toLowerCase()
     return linhas
       .filter((l) => {
-        if (dataDe && (!l.dataPedido || l.dataPedido < dataDe)) return false
-        if (dataAte && (!l.dataPedido || l.dataPedido > dataAte)) return false
+        const d = dataRef(l)
+        if (dataDe && (!d || d < dataDe)) return false
+        if (dataAte && (!d || d > dataAte)) return false
         if (fornecedorId && l.fornecedorId !== fornecedorId) return false
         if (statusFiltro !== 'todos' && l.status !== statusFiltro) return false
         if (t && ![l.fornecedor, l.cliente, l.peca, l.tipo ?? ''].join(' ').toLowerCase().includes(t)) return false
         return true
       })
       .sort((a, b) =>
-        b.dataPedido.localeCompare(a.dataPedido) ||
+        dataRef(b).localeCompare(dataRef(a)) ||
         b.mesFechamento.localeCompare(a.mesFechamento) ||
-        b.dataEnvio.localeCompare(a.dataEnvio),
+        b.dataPedido.localeCompare(a.dataPedido),
       )
   }, [linhas, dataDe, dataAte, fornecedorId, statusFiltro, busca])
 
@@ -222,6 +228,7 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
         'Conciliado por': l.conciliadoPor,
         'Fechado por': l.fechadoPor,
         'Mês de fechamento': fmtMesAno(l.mesFechamento),
+        'Data de envio': fmtBRfull(l.dataEnvio),
         'Data do pedido': fmtBRfull(l.dataPedido),
       }
     })

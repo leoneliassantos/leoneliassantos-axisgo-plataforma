@@ -4,7 +4,7 @@ import { setLogoValorCobrado, setLogoFechamento, type TipoLogo } from './data'
 const adapter: AdapterCobranca = {
   eyebrow: 'Operações · Cobrança',
   titulo: 'Cobrança de Logomarca',
-  subtitulo: 'Conciliação e fechamento das aplicações de logomarca (fornecedores terceiros), por período (data do pedido).',
+  subtitulo: 'Conciliação e fechamento das aplicações de logomarca (fornecedores terceiros), por período (data de envio à logomarca).',
   entidade: 'Logomarca',
   temTipo: true,
   buscaPlaceholder: 'Fornecedor, cliente, peça ou tipo…',

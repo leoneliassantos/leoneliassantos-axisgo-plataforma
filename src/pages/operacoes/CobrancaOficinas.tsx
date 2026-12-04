@@ -4,7 +4,7 @@ import { setOficinaValorCobrado, setOficinaFechamento } from './data'
 const adapter: AdapterCobranca = {
   eyebrow: 'Operações · Cobrança',
   titulo: 'Cobrança de Oficinas',
-  subtitulo: 'Conciliação e fechamento das oficinas (facção), por período (data do pedido).',
+  subtitulo: 'Conciliação e fechamento das oficinas (facção), por período (data de envio à oficina).',
   entidade: 'Oficina',
   temTipo: false,
   buscaPlaceholder: 'Oficina, cliente ou peça…',
