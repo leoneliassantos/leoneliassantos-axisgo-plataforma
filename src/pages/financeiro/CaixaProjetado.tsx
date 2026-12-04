@@ -406,7 +406,8 @@ function ProjetadoView() {
   const [busy, setBusy] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
-  const fileRef = useRef<HTMLInputElement>(null)
+  const fileEntradaRef = useRef<HTMLInputElement>(null)
+  const fileSaidaRef = useRef<HTMLInputElement>(null)
 
   const [view, setView] = useState<ViewProj>('fluxo')
   const [gran, setGran] = useState<Gran>('mes')
@@ -633,10 +634,14 @@ function ProjetadoView() {
   const chavesAtivas = useMemo(() => new Set(rows.map((r) => r.chave)), [rows])
 
   /* ---------- ações admin ---------- */
-  async function handleFile(file: File) {
+  async function handleFile(file: File, tipoEsperado: 'entrada' | 'saida') {
     setErro(null); setAviso(null); setBusy(true)
     try {
-      const { rows: novo, origem } = await parseBlingPDF(file)
+      const { rows: novo, tipo, origem } = await parseBlingPDF(file)
+      if (tipo !== tipoEsperado) {
+        const ladoCerto = tipoEsperado === 'entrada' ? 'Entradas (A Receber)' : 'Saídas (A Pagar)'
+        throw new Error(`esse PDF é o relatório "${origem}", mas você clicou em "${ladoCerto}". Suba o relatório de ${ladoCerto} nesse botão (ou use o outro botão para este PDF).`)
+      }
       const total = novo.reduce((s, r) => s + r.valor, 0)
       const ok = window.confirm(
         `ATUALIZAR "${origem.toUpperCase()}"\n\nReconheci ${novo.length} títulos neste PDF (total R$ ${fmt2(total)}).\n` +
@@ -797,8 +802,13 @@ function ProjetadoView() {
                 </button>
               )}
               {isAdmin && (
-                <button onClick={() => fileRef.current?.click()} disabled={busy} className="rounded-lg bg-ink px-3 py-2 text-[12px] font-bold text-white shadow-brand transition hover:brightness-125 disabled:opacity-50" title="Enviar o PDF do Bling (relatório Contas a Pagar OU a Receber, em aberto). Reconhece o lado sozinho e substitui só ele.">
-                  {busy ? 'Processando…' : 'Atualizar base'}
+                <button onClick={() => fileEntradaRef.current?.click()} disabled={busy} className="rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold shadow-card transition hover:bg-paper disabled:opacity-50" style={{ color: COR_IN }} title="Enviar o PDF do Bling “Contas a Receber” (em aberto). Substitui só as entradas.">
+                  {busy ? 'Processando…' : '↑ Entradas (A Receber)'}
+                </button>
+              )}
+              {isAdmin && (
+                <button onClick={() => fileSaidaRef.current?.click()} disabled={busy} className="rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold shadow-card transition hover:bg-paper disabled:opacity-50" style={{ color: COR_OUT }} title="Enviar o PDF do Bling “Contas a Pagar” (em aberto). Substitui só as saídas.">
+                  {busy ? 'Processando…' : '↑ Saídas (A Pagar)'}
                 </button>
               )}
               {isAdmin && (
@@ -806,7 +816,8 @@ function ProjetadoView() {
               )}
             </>
           )}
-          <input ref={fileRef} type="file" accept=".pdf,application/pdf" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = '' }} />
+          <input ref={fileEntradaRef} type="file" accept=".pdf,application/pdf" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f, 'entrada'); e.target.value = '' }} />
+          <input ref={fileSaidaRef} type="file" accept=".pdf,application/pdf" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f, 'saida'); e.target.value = '' }} />
           {!vazio && <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />}
         </div>
       </div>
@@ -835,7 +846,7 @@ function ProjetadoView() {
           <p className="font-serif text-lg text-ink">O fluxo projetado ainda não foi carregado.</p>
           <p className="max-w-md text-sm text-muted">
             {isAdmin
-              ? 'Clique em "Atualizar base" e envie o PDF do Bling (relatório Contas a Pagar ou a Receber), ou cadastre Lançamentos fixos.'
+              ? 'Suba cada PDF do Bling no seu botão: “Contas a Receber” nas Entradas e “Contas a Pagar” nas Saídas. Ou cadastre Lançamentos fixos.'
               : 'Assim que um administrador enviar a base ou cadastrar lançamentos fixos, a projeção aparecerá aqui.'}
           </p>
         </div>
