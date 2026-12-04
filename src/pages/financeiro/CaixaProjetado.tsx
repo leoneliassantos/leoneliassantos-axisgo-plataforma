@@ -63,7 +63,6 @@ function toISO(v: unknown): string {
   return ''
 }
 const br = (iso: string) => (iso ? iso.split('-').reverse().join('/') : '—')
-const normHeader = (h: unknown) => (h ?? '').toString().toUpperCase().replace(/\s+/g, ' ').trim()
 function hojeISO(): string {
   const d = new Date()
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
@@ -89,88 +88,143 @@ interface TituloProj {
   tipo: 'entrada' | 'saida'
   docTipo: string
   movimento: string     // 'YYYY-MM-DD' | ''
-  vencimento: string    // 'YYYY-MM-DD' | ''
+  vencimento: string    // 'YYYY-MM-DD' | '' — EFETIVO (já com o reagendamento aplicado)
+  vencimentoOriginal: string // 'YYYY-MM-DD' — como veio do Bling (base da chave)
+  reagendado: boolean    // true = a data foi movida manualmente (override de projeção)
+  chave: string          // chave de negócio estável (ver chaveProj)
   participante: string
   valor: number
   jurosMulta: number
   situacaoOrigem: string
   categoria: string      // vem do de-para próprio do Projetado ('' = Sem categoria)
 }
-interface TituloProjRaw extends Omit<TituloProj, 'categoria'> {}
+type TituloProjRaw = Omit<TituloProj, 'categoria' | 'vencimentoOriginal' | 'reagendado' | 'chave'>
+
+/* Reagendamento = override manual da data de vencimento de um título (projeção).
+ * NÃO altera o Bling; sobrevive aos re-uploads pela chave estável. */
+interface Reagendamento {
+  chave: string
+  tipo: 'entrada' | 'saida'
+  participante: string
+  numero: string
+  valor: number
+  dataOriginal: string  // 'YYYY-MM-DD'
+  dataNova: string      // 'YYYY-MM-DD'
+  motivo: string
+  usuario: string
+  atualizadoEm: string
+}
 
 
-/* ---------------- leitor da planilha do Bling (MM Company) ----------------
- * Duas abas: "Contas a Pagar" (saídas) e "Contas a Receber" (entradas).
- * Colunas: Fornecedor/Cliente · Histórico · [Forma de pagamento] · Nro.
- * documento · Vencimento · Situação · Saldo. Cada aba é classificada pelo
- * cabeçalho (tem "Fornecedor" = saída; tem "Cliente" = entrada). */
-async function parseProjetadoFile(file: File): Promise<TituloProjRaw[]> {
-  const XLSX = await import('xlsx')
+/* ---------------- leitor do PDF do Bling (MM Company) ----------------
+ * O Bling só gera relatório em PDF. São DOIS relatórios separados:
+ *   • "Contas a Pagar"   (colunas: Fornecedor · Histórico · Nro. documento ·
+ *                          Vencimento · Situação · Saldo)                 → saídas
+ *   • "Contas a Receber" (colunas: Cliente · Histórico · Forma de pagamento ·
+ *                          Nro. documento · Vencimento · Situação · Saldo) → entradas
+ * Cada envio é UM pdf, classificado pelo cabeçalho. Reconstruímos as linhas
+ * pela coordenada VISUAL (viewport): a linha-âncora tem a DATA (na banda de
+ * Vencimento) + o VALOR à direita; participante/histórico/documento quebram em
+ * linhas vizinhas e são remontados pela janela entre âncoras. Validado ao
+ * centavo contra o "Total" impresso. (Mesma mecânica pdfjs do Vendas.) */
+interface BlingParse { rows: TituloProjRaw[]; tipo: 'entrada' | 'saida'; origem: string }
+async function parseBlingPDF(file: File): Promise<BlingParse> {
+  const pdfjs = await import('pdfjs-dist')
+  const worker = await import('pdfjs-dist/build/pdf.worker.min.mjs?url')
+  ;(pdfjs as unknown as { GlobalWorkerOptions: { workerSrc: string } }).GlobalWorkerOptions.workerSrc = (worker as { default: string }).default
   const buf = await file.arrayBuffer()
-  const wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellDates: true })
+  const pdf = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise
 
-  const idx = (hs: string[], pred: (h: string) => boolean) => hs.findIndex(pred)
-  const has = (...t: string[]) => (h: string) => t.every((x) => h.includes(x))
-  const out: TituloProjRaw[] = []
+  const dateRe = /^\d{2}\/\d{2}\/\d{4}$/
+  const curRe = /^-?\d{1,3}(\.\d{3})*,\d{2}$/
+  // ruídos que caem na faixa de dados e precisam ser descartados (cabeçalho/rodapé que repete por página)
+  const noiseRe = /^(https?:\/\/|Bling - Relat|Período\b|Total\b|\d{1,2}\/\d{1,2}\/\d{4},)/i
 
-  for (const sheetName of wb.SheetNames) {
-    const ws = wb.Sheets[sheetName]
-    const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: '' })
-    if (!aoa.length) continue
-
-    let hi = -1
-    let col: Record<string, number> = {}
-    let tipo: 'entrada' | 'saida' = 'saida'
-    for (let i = 0; i < Math.min(aoa.length, 15); i++) {
-      const hs = (aoa[i] as unknown[]).map(normHeader)
-      const iForn = idx(hs, (h) => h.includes('FORNECEDOR'))
-      const iCli = idx(hs, (h) => h.includes('CLIENTE'))
-      const iVenc = idx(hs, has('VENC'))
-      const iSaldo = idx(hs, (h) => h.includes('SALDO') || h === 'VALOR')
-      if (iVenc >= 0 && iSaldo >= 0 && (iForn >= 0 || iCli >= 0)) {
-        hi = i
-        tipo = iForn >= 0 ? 'saida' : 'entrada'
-        col = {
-          participante: iForn >= 0 ? iForn : iCli,
-          historico: idx(hs, (h) => h.includes('HIST')),
-          forma: idx(hs, has('FORMA')),
-          documento: idx(hs, (h) => h.includes('DOCUMENTO')),
-          vencimento: iVenc,
-          situacao: idx(hs, (h) => h.includes('SITUA')),
-          saldo: iSaldo,
-        }
-        break
-      }
+  type Frag = { x: number; y: number; s: string }
+  const pageFrags: Frag[][] = []
+  const textoTudo: string[] = []
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p)
+    const vp = page.getViewport({ scale: 1 })
+    const tc = await page.getTextContent()
+    const frags: Frag[] = []
+    for (const it of tc.items as { str?: string; transform?: number[] }[]) {
+      const s = (it.str ?? '').trim()
+      if (!s || !it.transform) continue
+      textoTudo.push(s)
+      const [vx, vy] = vp.convertToViewportPoint(it.transform[4], it.transform[5])
+      frags.push({ x: vx, y: vy, s })
     }
-    if (hi < 0) continue
+    pageFrags.push(frags)
+  }
 
-    const get = (row: unknown[], i: number) => (i >= 0 ? row[i] : '')
-    const num = (row: unknown[], i: number) => { const c = get(row, i); return typeof c === 'number' ? c : parseBR(c as string) }
-    const origem = tipo === 'saida' ? 'Contas a Pagar' : 'Contas a Receber'
-    for (let r = hi + 1; r < aoa.length; r++) {
-      const row = aoa[r] as unknown[]
-      if (!row) continue
-      const participante = (get(row, col.participante) ?? '').toString().trim()
-      const vencimento = toISO(get(row, col.vencimento))
-      const valor = num(row, col.saldo)
-      if (!participante || !vencimento) continue
+  // tipo pelo título do relatório (fallback: coluna Fornecedor = pagar / Cliente = receber)
+  const txt = textoTudo.join(' ')
+  const isReceber = /Contas a Receber/i.test(txt) || (!/Contas a Pagar/i.test(txt) && /\bCliente\b/i.test(txt) && !/\bFornecedor\b/i.test(txt))
+  const tipo: 'entrada' | 'saida' = isReceber ? 'entrada' : 'saida'
+  const origem = isReceber ? 'Contas a Receber' : 'Contas a Pagar'
+  // bandas de coluna (x no viewport, escala 1) — estáveis nos relatórios do Bling
+  const bands = isReceber
+    ? { participante: [0, 210], historico: [210, 310], documento: [383, 435], venc: [435, 480] }
+    : { participante: [0, 120], historico: [120, 345], documento: [345, 415], venc: [408, 468] }
+  const inBand = (x: number, b: number[]) => x >= b[0] && x < b[1]
+
+  const out: TituloProjRaw[] = []
+  for (const frags of pageFrags) {
+    // agrupa em linhas visuais (mesmo y, tolerância 3)
+    const linhasMap = new Map<number, Frag[]>()
+    for (const it of frags) {
+      const yk = Math.round(it.y)
+      let key: number | null = null
+      for (const k of linhasMap.keys()) { if (Math.abs(k - yk) <= 3) { key = k; break } }
+      if (key === null) { key = yk; linhasMap.set(key, []) }
+      linhasMap.get(key)!.push(it)
+    }
+    const linhas = [...linhasMap.entries()].sort((a, b) => a[0] - b[0]).map(([y, arr]) => ({ y, arr: arr.sort((a, b) => a.x - b.x) }))
+    // y do cabeçalho (linha que tem "Vencimento"): só vale o que está ABAIXO dele.
+    // O cabeçalho quebra em 2 linhas ("Nro."/"documento", "Forma de"/"pagamento"),
+    // então estende o corte até o fundo do bloco (linhas coladas logo abaixo).
+    const headerLine = linhas.find((L) => L.arr.some((o) => /VENCIMENTO/i.test(o.s)))
+    let headerY = headerLine ? headerLine.y : -Infinity
+    if (headerLine) for (const L of linhas) if (L.y > headerLine.y && L.y <= headerLine.y + 10) headerY = Math.max(headerY, L.y)
+    // itens da área de dados (abaixo do cabeçalho, sem ruído)
+    const dados = frags.filter((f) => f.y > headerY && !noiseRe.test(f.s))
+    // âncoras: data na banda de Vencimento + valor (moeda) à direita dela
+    const anchors: { y: number; venc: string; valor: number; situacao: string }[] = []
+    for (const L of linhas) {
+      if (L.y <= headerY) continue
+      const dateFrag = L.arr.find((o) => dateRe.test(o.s) && inBand(o.x, bands.venc))
+      if (!dateFrag) continue
+      const valFrag = [...L.arr].reverse().find((o) => curRe.test(o.s) && o.x > bands.venc[1])
+      if (!valFrag) continue
+      const situ = L.arr.filter((o) => o.x > bands.venc[1] && o.x < valFrag.x && !curRe.test(o.s)).map((o) => o.s).join(' ').trim()
+      anchors.push({ y: L.y, venc: toISO(dateFrag.s), valor: parseBR(valFrag.s), situacao: situ })
+    }
+    const colText = (ymin: number, ymax: number, band: number[]) => dados
+      .filter((f) => f.y > ymin && f.y <= ymax && inBand(f.x, band))
+      .sort((a, b) => (a.y - b.y) || (a.x - b.x)).map((f) => f.s).join(' ').replace(/\s+/g, ' ').trim()
+    for (let i = 0; i < anchors.length; i++) {
+      const a = anchors[i]
+      const ymin = i === 0 ? headerY : (anchors[i - 1].y + a.y) / 2
+      const ymax = i === anchors.length - 1 ? a.y + 1e6 : (a.y + anchors[i + 1].y) / 2
+      const participante = colText(ymin, ymax, bands.participante)
+      if (!participante || !a.venc) continue
       out.push({
-        origem,
-        numero: (get(row, col.documento) ?? '').toString().trim(),
-        item: (get(row, col.historico) ?? '').toString().trim(),
-        tipo,
-        docTipo: (get(row, col.forma) ?? '').toString().trim(),
-        movimento: '',
-        vencimento,
-        participante,
-        valor,
-        jurosMulta: 0,
-        situacaoOrigem: (get(row, col.situacao) ?? '').toString().trim(),
+        origem, numero: colText(ymin, ymax, bands.documento), item: colText(ymin, ymax, bands.historico),
+        tipo, docTipo: '', movimento: '', vencimento: a.venc, participante,
+        valor: a.valor, jurosMulta: 0, situacaoOrigem: a.situacao,
       })
     }
   }
-  if (!out.length) throw new Error('nenhum título válido encontrado. Confira se o arquivo tem as abas "Contas a Pagar" e "Contas a Receber" do Bling (colunas Fornecedor/Cliente, Vencimento e Saldo).')
-  return out
+  if (!out.length) throw new Error('não reconheci títulos neste PDF. Confira se é o relatório "Contas a Pagar" ou "Contas a Receber" do Bling (com as colunas Vencimento e Saldo).')
+  return { rows: out, tipo, origem }
+}
+
+/* Chave de negócio estável de um título, idêntica no SQL (ver
+ * fin-caixa-projetado-reagendamento.sql): sobrevive aos re-uploads e distingue
+ * ocorrências recorrentes pelo vencimento ORIGINAL (o Bling não traz CNPJ/parcela). */
+function chaveProj(tipo: string, participante: string, numero: string, valor: number, vencOriginal: string): string {
+  return [tipo, participante.trim().toLowerCase(), (numero || '').trim(), Math.round(valor * 100), vencOriginal].join('|')
 }
 
 /* ------------------- lançamentos fixos (cadastro recorrente) ------------------- */
@@ -333,7 +387,7 @@ function Info({ tip }: { tip: string }) {
  *  de abertura e categorias próprios. Vencimento < hoje vira "Atrasado".
  * ================================================================== */
 
-type ViewProj = 'fluxo' | 'indicadores' | 'titulos'
+type ViewProj = 'fluxo' | 'indicadores' | 'titulos' | 'reagendados'
 
 function ProjetadoView() {
   const { user, mode } = useAuth()
@@ -343,6 +397,8 @@ function ProjetadoView() {
 
   const [rows, setRows] = useState<TituloProj[]>([])
   const [fixos, setFixos] = useState<LancamentoFixo[]>([])
+  const [reags, setReags] = useState<Reagendamento[]>([])
+  const [reagendando, setReagendando] = useState<TituloProj | null>(null)
   const [catMap, setCatMap] = useState<Record<string, string>>({})
   const [aberturaValor, setAberturaValor] = useState(0)
   const [aberturaData, setAberturaData] = useState('')
@@ -409,18 +465,42 @@ function ProjetadoView() {
       })))
     }
 
+    // Reagendamentos (override de data) — por chave de negócio estável.
+    const reagList: Reagendamento[] = []
+    const reagByChave = new Map<string, Reagendamento>()
+    const rreag = await supabase.from('fin_projetado_reagendamentos').select('*')
+    if (!rreag.error && rreag.data) for (const g of rreag.data as Record<string, unknown>[]) {
+      const rg: Reagendamento = {
+        chave: String(g.chave ?? ''), tipo: (g.tipo ?? '') === 'entrada' ? 'entrada' : 'saida',
+        participante: String(g.participante ?? ''), numero: String(g.numero ?? ''), valor: Number(g.valor) || 0,
+        dataOriginal: String(g.data_original ?? '').slice(0, 10), dataNova: String(g.data_nova ?? '').slice(0, 10),
+        motivo: String(g.motivo ?? ''), usuario: String(g.usuario ?? ''), atualizadoEm: String(g.atualizado_em ?? ''),
+      }
+      if (rg.chave) { reagList.push(rg); reagByChave.set(rg.chave, rg) }
+    }
+    setReags(reagList)
+
     const mapped: TituloProj[] = (res.data).map((r) => {
       const participante = (r.participante ?? '').toString().trim()
+      const tipo = (r.tipo ?? '') === 'entrada' ? 'entrada' as const : 'saida' as const
+      const numero = (r.numero ?? '').toString().trim()
+      const valor = Number(r.valor) || 0
+      const vencOriginal = (r.vencimento ?? '').toString().slice(0, 10)
+      const chave = chaveProj(tipo, participante, numero, valor, vencOriginal)
+      const reag = reagByChave.get(chave)
       return {
         origem: (r.origem ?? '').toString().trim() || '(sem canal)',
-        numero: (r.numero ?? '').toString().trim(),
+        numero,
         item: (r.item ?? '').toString().trim(),
-        tipo: (r.tipo ?? '') === 'entrada' ? 'entrada' : 'saida',
+        tipo,
         docTipo: (r.doc_tipo ?? '').toString().trim(),
         movimento: (r.movimento ?? '').toString().slice(0, 10),
-        vencimento: (r.vencimento ?? '').toString().slice(0, 10),
+        vencimento: reag ? reag.dataNova : vencOriginal,  // efetivo (com reagendamento)
+        vencimentoOriginal: vencOriginal,
+        reagendado: !!reag,
+        chave,
         participante,
-        valor: Number(r.valor) || 0,
+        valor,
         jurosMulta: Number(r.juros_multa) || 0,
         situacaoOrigem: (r.situacao_origem ?? '').toString().trim(),
         categoria: cm[participante] || '',
@@ -548,17 +628,20 @@ function ProjetadoView() {
       .sort((a, b) => a.vencimento.localeCompare(b.vencimento))
   }, [rows, selCat, origemOk, de, ate, horizontePadrao, hoje])
 
+  // Chaves de títulos presentes na base atual — um reagendamento sem chave aqui
+  // está "resolvido" (o título sumiu: foi pago ou já foi ajustado no Bling).
+  const chavesAtivas = useMemo(() => new Set(rows.map((r) => r.chave)), [rows])
+
   /* ---------- ações admin ---------- */
   async function handleFile(file: File) {
     setErro(null); setAviso(null); setBusy(true)
     try {
-      const novo = await parseProjetadoFile(file)
-      const porOrigem = new Map<string, number>()
-      for (const r of novo) porOrigem.set(r.origem, (porOrigem.get(r.origem) || 0) + 1)
-      const resumo = Array.from(porOrigem.entries()).map(([o, n]) => `${o}: ${n}`).join(' · ')
+      const { rows: novo, origem } = await parseBlingPDF(file)
+      const total = novo.reduce((s, r) => s + r.valor, 0)
       const ok = window.confirm(
-        `ATUALIZAR BASE PROJETADA\n\nIsto substitui TODA a base atual do Projetado pelos ${novo.length} títulos deste arquivo ` +
-        `(${resumo}). Não afeta o Realizado.\n\nDeseja continuar?`,
+        `ATUALIZAR "${origem.toUpperCase()}"\n\nReconheci ${novo.length} títulos neste PDF (total R$ ${fmt2(total)}).\n` +
+        `Isto substitui SÓ o lado "${origem}" da base projetada — o outro lado, o saldo de abertura, ` +
+        `os lançamentos fixos e os reagendamentos ficam intactos.\n\nDeseja continuar?`,
       )
       if (!ok) { setAviso('Atualização cancelada — a base atual foi mantida.'); setBusy(false); return }
 
@@ -568,8 +651,8 @@ function ProjetadoView() {
           movimento: r.movimento || null, vencimento: r.vencimento || null, participante: r.participante,
           valor: r.valor, juros_multa: r.jurosMulta, situacao_origem: r.situacaoOrigem,
         }))
-        // Substitui TODA a base: apaga o que existe e insere o arquivo novo.
-        const { error: eDel } = await supabase.from('fin_titulos_projetados').delete().not('id', 'is', null)
+        // Substitui SÓ este lado (origem): apaga a origem e insere o arquivo novo.
+        const { error: eDel } = await supabase.from('fin_titulos_projetados').delete().eq('origem', origem)
         if (eDel) throw new Error(eDel.message)
         if (payload.length) {
           const { error } = await supabase.from('fin_titulos_projetados').insert(payload)
@@ -577,14 +660,54 @@ function ProjetadoView() {
         }
         await carregar()
       } else {
-        setRows(novo.map((r) => ({ ...r, categoria: catMap[r.participante] || '' })))
+        setRows((prev) => [
+          ...prev.filter((r) => r.origem !== origem),
+          ...novo.map((r) => ({
+            ...r, vencimentoOriginal: r.vencimento, reagendado: false,
+            chave: chaveProj(r.tipo, r.participante, r.numero, r.valor, r.vencimento),
+            categoria: catMap[r.participante] || '',
+          })),
+        ])
       }
-      setAviso(`Base projetada atualizada: ${novo.length} títulos (${resumo}).`)
+      setAviso(`"${origem}" atualizado: ${novo.length} títulos (total R$ ${fmt2(total)}).`)
     } catch (e) {
-      setErro(`Não consegui ler o arquivo: ${(e as Error).message}`)
+      setErro(`Não consegui ler o PDF: ${(e as Error).message}`)
     } finally {
       setBusy(false)
     }
+  }
+
+  async function salvarReagendamento(t: TituloProj, dataNova: string, motivo: string) {
+    if (!dataNova) { setErro('Informe a nova data de vencimento.'); return }
+    if (mode === 'supabase' && supabase) {
+      const { error } = await supabase.rpc('fin_projetado_reagendar', {
+        p_chave: t.chave, p_tipo: t.tipo, p_participante: t.participante, p_numero: t.numero,
+        p_valor: t.valor, p_data_original: t.vencimentoOriginal, p_data_nova: dataNova, p_motivo: motivo || null,
+      })
+      if (error) { setErro(`Não consegui reagendar: ${error.message}`); return }
+      await carregar()
+    } else {
+      setReags((prev) => {
+        const rg: Reagendamento = { chave: t.chave, tipo: t.tipo, participante: t.participante, numero: t.numero, valor: t.valor, dataOriginal: t.vencimentoOriginal, dataNova, motivo, usuario: user?.email || '', atualizadoEm: '' }
+        return [...prev.filter((x) => x.chave !== t.chave), rg]
+      })
+      setRows((prev) => prev.map((r) => (r.chave === t.chave ? { ...r, vencimento: dataNova, reagendado: true } : r)))
+    }
+    setReagendando(null)
+    setAviso(`Vencimento reagendado para ${br(dataNova)}. A projeção foi atualizada (não altera o Bling).`)
+  }
+
+  async function excluirReagendamento(chave: string) {
+    if (!window.confirm('Desfazer este reagendamento? O título volta para a data original do Bling.')) return
+    if (mode === 'supabase' && supabase) {
+      const { error } = await supabase.rpc('fin_projetado_reagendar_delete', { p_chave: chave })
+      if (error) { setErro(`Não consegui desfazer: ${error.message}`); return }
+      await carregar()
+    } else {
+      setReags((prev) => prev.filter((x) => x.chave !== chave))
+      setRows((prev) => prev.map((r) => (r.chave === chave ? { ...r, vencimento: r.vencimentoOriginal, reagendado: false } : r)))
+    }
+    setAviso('Reagendamento desfeito.')
   }
 
   async function salvarAbertura(data: string, valor: number) {
@@ -651,7 +774,7 @@ function ProjetadoView() {
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         {filtrosAbertos ? (
-          <Toggle valor={view} set={setView} ops={[['fluxo', 'Fluxo Projetado'], ['indicadores', 'Indicadores'], ['titulos', 'Títulos']]} />
+          <Toggle valor={view} set={setView} ops={[['fluxo', 'Fluxo Projetado'], ['indicadores', 'Indicadores'], ['titulos', 'Títulos'], ...(isAdmin ? [['reagendados', reags.length ? `Reagendados (${reags.length})` : 'Reagendados'] as [ViewProj, string]] : [])]} />
         ) : (
           <span className="text-sm font-semibold text-ink">Fluxo de Caixa Projetado</span>
         )}
@@ -674,7 +797,7 @@ function ProjetadoView() {
                 </button>
               )}
               {isAdmin && (
-                <button onClick={() => fileRef.current?.click()} disabled={busy} className="rounded-lg bg-ink px-3 py-2 text-[12px] font-bold text-white shadow-brand transition hover:brightness-125 disabled:opacity-50" title="Enviar o Excel do Bling (abas Contas a Pagar e a Receber, em aberto). Substitui toda a base projetada.">
+                <button onClick={() => fileRef.current?.click()} disabled={busy} className="rounded-lg bg-ink px-3 py-2 text-[12px] font-bold text-white shadow-brand transition hover:brightness-125 disabled:opacity-50" title="Enviar o PDF do Bling (relatório Contas a Pagar OU a Receber, em aberto). Reconhece o lado sozinho e substitui só ele.">
                   {busy ? 'Processando…' : 'Atualizar base'}
                 </button>
               )}
@@ -683,7 +806,7 @@ function ProjetadoView() {
               )}
             </>
           )}
-          <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = '' }} />
+          <input ref={fileRef} type="file" accept=".pdf,application/pdf" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = '' }} />
           {!vazio && <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />}
         </div>
       </div>
@@ -695,7 +818,7 @@ function ProjetadoView() {
           <span className="text-muted">até</span>
           <DateIn value={ate || horizontePadrao} onChange={setAte} />
           {origens.length > 1 && <MultiSelect label="Canal" opcoes={origens} value={selOrigem} onChange={setSelOrigem} />}
-          {view !== 'titulos' && (
+          {(view === 'fluxo' || view === 'indicadores') && (
             <div className="ml-1 flex items-center gap-1.5">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Ver por</span>
               <Toggle valor={gran} set={setGran} ops={[['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês']]} />
@@ -712,7 +835,7 @@ function ProjetadoView() {
           <p className="font-serif text-lg text-ink">O fluxo projetado ainda não foi carregado.</p>
           <p className="max-w-md text-sm text-muted">
             {isAdmin
-              ? 'Clique em "Atualizar base" e envie o Excel do Bling (abas Contas a Pagar e a Receber), ou cadastre Lançamentos fixos.'
+              ? 'Clique em "Atualizar base" e envie o PDF do Bling (relatório Contas a Pagar ou a Receber), ou cadastre Lançamentos fixos.'
               : 'Assim que um administrador enviar a base ou cadastrar lançamentos fixos, a projeção aparecerá aqui.'}
           </p>
         </div>
@@ -728,14 +851,17 @@ function ProjetadoView() {
         </>
       ) : view === 'indicadores' ? (
         <IndicadoresProjetado f={fluxo} abertura={aberturaData || hoje} />
+      ) : view === 'reagendados' ? (
+        <ReagendadosView reags={reags} chavesAtivas={chavesAtivas} isAdmin={isAdmin} onDesfazer={excluirReagendamento} />
       ) : (
-        <TitulosViewProjetado rows={titulosFiltrados} hoje={hoje} categorias={categorias} selCat={selCat} setSelCat={setSelCat} />
+        <TitulosViewProjetado rows={titulosFiltrados} hoje={hoje} categorias={categorias} selCat={selCat} setSelCat={setSelCat} isAdmin={isAdmin} onReagendar={setReagendando} />
       )}
 
       {editAbertura && <ModalAberturaProjetado data={aberturaData || hoje} valor={aberturaValor} onSalvar={salvarAbertura} onClose={() => setEditAbertura(false)} />}
       {editCat && <ModalCategoriasProjetado rows={rows} catMap={catMap} categorias={categorias.filter((c) => c !== SEM_CAT)} onSalvar={salvarCategorias} onClose={() => setEditCat(false)} />}
       {editFixos && <ModalLancamentosFixos fixos={fixos} categorias={categorias.filter((c) => c !== SEM_CAT)} onSalvar={salvarFixo} onExcluir={excluirFixo} onClose={() => setEditFixos(false)} />}
       {comp && <ModalComposicao comp={comp} onClose={() => setComp(null)} />}
+      {reagendando && <ModalReagendar titulo={reagendando} onSalvar={salvarReagendamento} onClose={() => setReagendando(null)} />}
     </div>
   )
 }
@@ -1089,8 +1215,9 @@ function DonutDespesas({ itens }: { itens: { nome: string; valor: number }[] }) 
 }
 
 /* ============================ TÍTULOS Projetado (lista) ============================ */
-function TitulosViewProjetado({ rows, hoje, categorias, selCat, setSelCat }: {
+function TitulosViewProjetado({ rows, hoje, categorias, selCat, setSelCat, isAdmin, onReagendar }: {
   rows: TituloProj[]; hoje: string; categorias: string[]; selCat: Set<string> | null; setSelCat: (s: Set<string> | null) => void
+  isAdmin: boolean; onReagendar: (t: TituloProj) => void
 }) {
   const LIM = 800
   const totais = useMemo(() => {
@@ -1119,6 +1246,7 @@ function TitulosViewProjetado({ rows, hoje, categorias, selCat, setSelCat }: {
               <th className="px-3 py-2 text-right font-semibold">Vencimento</th>
               <th className="px-3 py-2 text-right font-semibold">Valor</th>
               <th className="px-3 py-2 text-center font-semibold">Situação</th>
+              {isAdmin && <th className="px-3 py-2 text-center font-semibold">Reagendar</th>}
             </tr>
           </thead>
           <tbody className="tabular-nums">
@@ -1131,15 +1259,23 @@ function TitulosViewProjetado({ rows, hoje, categorias, selCat, setSelCat }: {
                   <td className="px-3 py-1.5 max-w-[220px] truncate text-ink" title={r.participante}>{r.participante || '—'}</td>
                   <td className="px-3 py-1.5 text-muted">{r.numero}{r.item && r.item !== '1' ? `/${r.item}` : ''}</td>
                   <td className="px-3 py-1.5"><span className={r.categoria ? 'text-ink' : 'text-muted'}>{r.categoria || SEM_CAT}</span></td>
-                  <td className="px-3 py-1.5 text-right text-ink">{br(r.vencimento)}</td>
+                  <td className="px-3 py-1.5 text-right text-ink">
+                    {br(r.vencimento)}
+                    {r.reagendado && <span className="ml-1 text-[11px] text-amber-700" title={`Reagendado de ${br(r.vencimentoOriginal)}`}>⟳</span>}
+                  </td>
                   <td className="px-3 py-1.5 text-right font-semibold" style={{ color: ent ? COR_IN : COR_OUT }}>{ent ? '' : '−'}{fmt2(r.valor)}</td>
                   <td className="px-3 py-1.5 text-center">
                     <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={atrasado ? { background: '#fef3c7', color: '#92400e' } : { background: '#dbeafe', color: '#1e40af' }}>{atrasado ? 'Atrasado' : 'A vencer'}</span>
                   </td>
+                  {isAdmin && (
+                    <td className="px-3 py-1.5 text-center">
+                      <button onClick={() => onReagendar(r)} className="text-[11px] font-semibold text-ink underline hover:opacity-70">{r.reagendado ? 'editar' : 'reagendar'}</button>
+                    </td>
+                  )}
                 </tr>
               )
             })}
-            {rows.length === 0 && <tr><td colSpan={7} className="px-3 py-8 text-center text-muted">Nenhum título com esses filtros.</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={isAdmin ? 8 : 7} className="px-3 py-8 text-center text-muted">Nenhum título com esses filtros.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -1327,6 +1463,101 @@ function ModalLancamentosFixos({ fixos, categorias, onSalvar, onExcluir, onClose
         <button onClick={onClose} className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-semibold text-muted hover:bg-paper">Fechar</button>
       </div>
     </Overlay>
+  )
+}
+
+/* ============================ REAGENDAR (pop-up) ============================ *
+ * Move a data de vencimento de um título na projeção. Não fecha ao clicar fora
+ * (padrão dos pop-ups: só sai pelo ✕/Cancelar/Reagendar). */
+function ModalReagendar({ titulo, onSalvar, onClose }: {
+  titulo: TituloProj; onSalvar: (t: TituloProj, dataNova: string, motivo: string) => void; onClose: () => void
+}) {
+  const [dataNova, setDataNova] = useState(titulo.vencimento)
+  const [motivo, setMotivo] = useState('')
+  return (
+    <div className="fixed inset-0 z-[80] grid place-items-center bg-black/40 p-4">
+      <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl">
+        <div className="flex items-start justify-between gap-3">
+          <h3 className="text-[15px] font-bold text-ink">Reagendar vencimento</h3>
+          <button onClick={onClose} className="text-muted transition hover:text-ink" aria-label="Fechar">✕</button>
+        </div>
+        <p className="mt-1 text-[12px] text-muted">Move a data na <b>projeção</b> — não altera o Bling. Sobrevive às próximas subidas de base enquanto o título continuar em aberto.</p>
+        <div className="mt-3 rounded-lg border border-line bg-paper/40 p-3 text-[12px]">
+          <div className="flex justify-between gap-3"><span className="text-muted">Participante</span><b className="text-right text-ink">{titulo.participante}</b></div>
+          <div className="mt-1 flex justify-between gap-3"><span className="text-muted">Documento</span><span className="text-ink">{titulo.numero || '—'}</span></div>
+          <div className="mt-1 flex justify-between gap-3"><span className="text-muted">Valor</span><b style={{ color: titulo.tipo === 'entrada' ? COR_IN : COR_OUT }}>{reais(titulo.valor)}</b></div>
+          <div className="mt-1 flex justify-between gap-3"><span className="text-muted">Vencimento original</span><span className="text-ink">{br(titulo.vencimentoOriginal)}</span></div>
+        </div>
+        <label className="mt-3 block text-[12px] font-semibold text-ink">Nova data de vencimento
+          <input type="date" value={dataNova} onChange={(e) => setDataNova(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-white px-2 py-1.5 text-[13px] text-ink outline-none focus:border-ink/40" />
+        </label>
+        <label className="mt-3 block text-[12px] font-semibold text-ink">Motivo (opcional)
+          <input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="ex.: acordo com fornecedor" className="mt-1 w-full rounded-md border border-line bg-white px-2 py-1.5 text-[13px] text-ink outline-none focus:border-ink/40" />
+        </label>
+        <div className="mt-5 flex justify-end gap-2">
+          <button onClick={onClose} className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-semibold text-muted hover:bg-paper">Cancelar</button>
+          <button onClick={() => onSalvar(titulo, dataNova, motivo)} className="rounded-lg bg-ink px-4 py-1.5 text-[12px] font-bold text-white hover:brightness-125">Reagendar</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ============================ REAGENDADOS (aba admin) ============================ */
+function ReagendadosView({ reags, chavesAtivas, isAdmin, onDesfazer }: {
+  reags: Reagendamento[]; chavesAtivas: Set<string>; isAdmin: boolean; onDesfazer: (chave: string) => void
+}) {
+  const lista = useMemo(() => [...reags].sort((a, b) => a.dataNova.localeCompare(b.dataNova)), [reags])
+  if (!reags.length) return <div className="rounded-xl border border-line bg-surface p-12 text-center text-muted">Nenhum título reagendado. Na aba <b>Títulos</b>, clique em <b>reagendar</b> para mover a data de um vencimento na projeção.</div>
+  const ativos = lista.filter((r) => chavesAtivas.has(r.chave)).length
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2 text-[12px]">
+        <p className="max-w-3xl text-muted">Mudanças de data feitas manualmente. <b className="text-amber-700">Ativo</b> = ainda valendo na base atual; <b className="text-muted">Resolvido</b> = o título saiu da base (pago ou já ajustado no Bling) — pode desfazer para limpar.</p>
+        <span className="ml-auto whitespace-nowrap text-muted">Ativos: <b className="text-ink">{ativos}</b> · Resolvidos: <b className="text-ink">{lista.length - ativos}</b></span>
+      </div>
+      <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-card">
+        <table className="w-full text-left text-[12px]">
+          <thead>
+            <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
+              <th className="px-3 py-2 font-semibold">Participante</th>
+              <th className="px-3 py-2 font-semibold">Documento</th>
+              <th className="px-3 py-2 text-right font-semibold">Valor</th>
+              <th className="px-3 py-2 text-center font-semibold">De</th>
+              <th className="px-3 py-2 text-center font-semibold">Para</th>
+              <th className="px-3 py-2 font-semibold">Motivo</th>
+              <th className="px-3 py-2 font-semibold">Por</th>
+              <th className="px-3 py-2 text-center font-semibold">Status</th>
+              {isAdmin && <th className="px-3 py-2" />}
+            </tr>
+          </thead>
+          <tbody className="tabular-nums">
+            {lista.map((r) => {
+              const ativo = chavesAtivas.has(r.chave)
+              return (
+                <tr key={r.chave} className="border-b border-line/60 last:border-0 hover:bg-paper/50">
+                  <td className="px-3 py-1.5 max-w-[220px] truncate text-ink" title={r.participante}>{r.participante || '—'}</td>
+                  <td className="px-3 py-1.5 text-muted">{r.numero || '—'}</td>
+                  <td className="px-3 py-1.5 text-right font-semibold" style={{ color: r.tipo === 'entrada' ? COR_IN : COR_OUT }}>{r.tipo === 'entrada' ? '' : '−'}{fmt2(r.valor)}</td>
+                  <td className="px-3 py-1.5 text-center text-muted line-through">{br(r.dataOriginal)}</td>
+                  <td className="px-3 py-1.5 text-center font-semibold text-ink">{br(r.dataNova)}</td>
+                  <td className="px-3 py-1.5 max-w-[200px] truncate text-muted" title={r.motivo}>{r.motivo || '—'}</td>
+                  <td className="px-3 py-1.5 text-muted">{r.usuario || '—'}</td>
+                  <td className="px-3 py-1.5 text-center">
+                    <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={ativo ? { background: '#fef3c7', color: '#92400e' } : { background: '#eef1f6', color: '#64748b' }}>{ativo ? 'Ativo' : 'Resolvido'}</span>
+                  </td>
+                  {isAdmin && (
+                    <td className="px-3 py-1.5 text-right">
+                      <button onClick={() => onDesfazer(r.chave)} className="text-[11px] font-semibold text-red-700 underline hover:opacity-70">desfazer</button>
+                    </td>
+                  )}
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
   )
 }
 

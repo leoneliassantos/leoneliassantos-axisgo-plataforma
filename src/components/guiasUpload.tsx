@@ -100,18 +100,18 @@ export const GUIA_CAIXA_PROJETADO_BLING: GuiaUploadProps = {
   title: 'Como atualizar o Projetado',
   subtitle: 'Subindo Contas a Pagar e a Receber (Bling) — passo a passo',
   resumo:
-    'É **arquivo único**: o envio substitui **TODA a base projetada**. Não afeta o **saldo de abertura** nem os **lançamentos fixos**.',
+    'São **dois relatórios em PDF** (A Pagar e A Receber). Envie **um de cada vez**; cada envio substitui **só aquele lado** da base. Não afeta o **saldo de abertura**, os **lançamentos fixos** nem os **reagendamentos**.',
   passos: [
-    { titulo: 'Exporte no Bling', texto: 'No Bling, exporte **Contas a Pagar** e **Contas a Receber** (em aberto) para Excel.' },
-    { titulo: 'Monte o arquivo com 2 abas', texto: 'Num único Excel, crie duas abas: **“Contas a Pagar”** e **“Contas a Receber”**.' },
-    { titulo: 'Clique em “Atualizar base”', texto: 'Clique em **“Atualizar base”** e selecione o arquivo (`.xlsx` ou `.xls`).' },
-    { titulo: 'Confira a confirmação verde', texto: 'Ao terminar aparece o aviso verde com a base projetada atualizada.' },
+    { titulo: 'Exporte no Bling', texto: 'No Bling, gere os relatórios **Contas a Pagar** e **Contas a Receber** (em aberto) — o Bling salva em **PDF**.' },
+    { titulo: 'Clique em “Atualizar base”', texto: 'Clique em **“Atualizar base”** e selecione **um** dos PDFs (`.pdf`). O sistema reconhece sozinho se é A Pagar ou A Receber.' },
+    { titulo: 'Repita para o outro relatório', texto: 'Faça o mesmo com o outro PDF para atualizar o outro lado.' },
+    { titulo: 'Confira a confirmação verde', texto: 'Ao terminar aparece o aviso verde dizendo qual lado foi atualizado e quantos títulos entraram.' },
   ],
   aviso: {
     titulo: 'Pode ficar tranquilo',
     itens: [
-      'Substitui **toda a base projetada** de uma vez.',
-      '**Não afeta** o saldo de abertura nem os lançamentos fixos.',
+      'Cada envio substitui **só o lado** (A Pagar OU A Receber) daquele PDF.',
+      '**Não afeta** o saldo de abertura, os lançamentos fixos nem os reagendamentos.',
     ],
   },
 }
