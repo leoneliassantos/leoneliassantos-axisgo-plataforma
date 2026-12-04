@@ -374,6 +374,7 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
                 <th className={th}>Peça</th>
                 {adapter.temTipo && <th className={th}>Tipo</th>}
                 <th className={`${th} text-right`}>Qtde</th>
+                <th className={`${th} text-right`}>Valor unitário</th>
                 <th className={`${th} text-right`}>Nosso valor</th>
                 <th className={`${th} text-right`}>Valor cobrado</th>
                 <th className={`${th} text-right`}>Diferença</th>
@@ -401,6 +402,7 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
                     <td className={td}>{l.peca}</td>
                     {adapter.temTipo && <td className={td}>{l.tipo}</td>}
                     <td className={`${td} tnum text-right`}>{l.qtd.toLocaleString('pt-BR')}</td>
+                    <td className={`${td} tnum text-right`}>{fmtBRL(l.valorUnit)}</td>
                     <td className={`${td} tnum text-right`}>{fmtBRL(l.valorTotal)}</td>
                     <td className={`${td} text-right`}>
                       {editavel ? (
@@ -428,6 +430,7 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
               <tr className="border-t-2 border-line bg-paper">
                 <td className={`${td} font-semibold`} colSpan={colSpanInfo}>Total ({totais.itens})</td>
                 <td className={`${td} tnum text-right font-semibold`}>{totais.pecas.toLocaleString('pt-BR')}</td>
+                <td className={td}></td>
                 <td className={`${td} tnum text-right font-semibold`}>{fmtBRL(totais.valor)}</td>
                 <td className={td}></td>
                 <td className={td}></td>
