@@ -180,6 +180,28 @@ export const GUIA_CAIXA_ORCADO_OMIE: GuiaUploadProps = {
   },
 }
 
+/* Faturamento por Produto (Omie) — Kanudos. Base única: cada envio substitui tudo. */
+export const GUIA_FATURAMENTO_OMIE: GuiaUploadProps = {
+  title: 'Como atualizar o Faturamento',
+  subtitle: 'Subindo o “Faturamento por Produto” (Omie) — passo a passo',
+  resumo:
+    'É **um arquivo só**. Cada envio **substitui toda a base** de faturamento. Exporte sempre as notas **Autorizadas** para os números baterem com o Omie.',
+  passos: [
+    { titulo: 'Exporte no Omie', texto: 'No Omie, gere o relatório **“Faturamento por Produto”** no período desejado, com situação **Autorizado**, e exporte para **Excel** (`.xlsx`).' },
+    { titulo: 'Clique em “Atualizar Faturamento”', texto: 'No topo desta tela, clique em **“Atualizar Faturamento”** e selecione o arquivo.' },
+    { titulo: 'Confirme a substituição', texto: 'Aparece o número de linhas e o **faturamento total** do arquivo — confira se bate com o “Total geral” do Omie e confirme.' },
+    { titulo: 'Confira a confirmação verde', texto: 'Ao terminar, o aviso verde mostra quantas linhas entraram. Os KPIs e o ranking já refletem a nova base.' },
+  ],
+  aviso: {
+    titulo: 'Pode ficar tranquilo',
+    itens: [
+      'Cada envio **substitui toda a base** (não acumula com o anterior).',
+      'O ranking de produtos é por **faturamento (R$)** — o relatório do Omie não traz quantidade.',
+      'Use sempre as notas **Autorizadas** para conciliar com o Omie.',
+    ],
+  },
+}
+
 export const GUIA_VENDAS: GuiaUploadProps = {
   title: 'Como atualizar Vendas',
   subtitle: 'Subindo Olist (Excel) ou Foodpro (PDF) — passo a passo',
