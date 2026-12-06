@@ -46,7 +46,7 @@ declare n integer;
 begin
   if not public.is_admin() then raise exception 'Apenas administradores.'; end if;
 
-  delete from public.fin_faturamento;
+  delete from public.fin_faturamento where id is not null;  -- WHERE obrigatório (Supabase bloqueia DELETE sem WHERE)
 
   insert into public.fin_faturamento
     (produto_codigo, produto_nome, data_emissao, total_mercadoria, desconto, icms_st, frete, seguro,
