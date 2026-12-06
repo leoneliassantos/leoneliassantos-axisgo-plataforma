@@ -138,7 +138,7 @@ export function AppLayout() {
     </div>
   )
 
-  const rodape = MONO ? (
+  const rodape = (MONO && !CLIENT.footerBand) ? (
     <footer className="border-t border-[#E6E8EC] bg-white px-5 py-3 text-[11px] leading-relaxed text-[#8A9099]">
       {CLIENT.nome} - Ambiente desenvolvido por <span className="font-semibold text-[#5B6169]">AxisGo</span>
       <br />Business Transformation Outsourcing
