@@ -1,5 +1,5 @@
 import { CobrancaFechamento, type AdapterCobranca, type LinhaFechamento } from './CobrancaFechamento'
-import { setOficinaValorCobrado, setOficinaFechamento, setOficinaIgnorada } from './data'
+import { setOficinaCobranca, setOficinaFechamento, setOficinaIgnorada } from './data'
 
 const adapter: AdapterCobranca = {
   eyebrow: 'Operações · Cobrança',
@@ -34,6 +34,8 @@ const adapter: AdapterCobranca = {
         status: of.status ?? 'aberto',
         ignorada: of.cobrancaIgnorada,
         valorCobrado: of.valorCobrado ?? null,
+        qtdCobrada: of.qtdCobrada ?? null,
+        valorUnitCobrado: of.valorUnitCobrado ?? null,
         conciliadoPor: of.conciliadoPor ?? '',
         conciliadoEm: of.conciliadoEm ?? '',
         fechadoPor: of.fechadoPor ?? '',
@@ -42,7 +44,7 @@ const adapter: AdapterCobranca = {
     }
     return out
   },
-  salvarValorCobrado: (l, v) => setOficinaValorCobrado(l.produtoId, v),
+  salvarCobranca: (l, c) => setOficinaCobranca(l.produtoId, c),
   salvarStatus: (linhas, patch) => setOficinaFechamento(linhas.map((l) => l.produtoId), patch),
   salvarIgnorar: (linhas, ignorada) => setOficinaIgnorada(linhas.map((l) => l.produtoId), ignorada),
 }

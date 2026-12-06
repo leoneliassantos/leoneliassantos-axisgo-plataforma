@@ -1,5 +1,5 @@
 import { CobrancaFechamento, type AdapterCobranca, type LinhaFechamento } from './CobrancaFechamento'
-import { setLogoValorCobrado, setLogoFechamento, setLogoIgnorada, type TipoLogo } from './data'
+import { setLogoCobranca, setLogoFechamento, setLogoIgnorada, type TipoLogo } from './data'
 
 const adapter: AdapterCobranca = {
   eyebrow: 'Operações · Cobrança',
@@ -35,6 +35,8 @@ const adapter: AdapterCobranca = {
           status: lg.status ?? 'aberto',
           ignorada: lg.cobrancaIgnorada,
           valorCobrado: lg.valorCobrado ?? null,
+          qtdCobrada: lg.qtdCobrada ?? null,
+          valorUnitCobrado: lg.valorUnitCobrado ?? null,
           conciliadoPor: lg.conciliadoPor ?? '',
           conciliadoEm: lg.conciliadoEm ?? '',
           fechadoPor: lg.fechadoPor ?? '',
@@ -44,7 +46,7 @@ const adapter: AdapterCobranca = {
     }
     return out
   },
-  salvarValorCobrado: (l, v) => setLogoValorCobrado(l.produtoId, l.tipo as TipoLogo, v),
+  salvarCobranca: (l, c) => setLogoCobranca(l.produtoId, l.tipo as TipoLogo, c),
   salvarStatus: (linhas, patch) => setLogoFechamento(linhas.map((l) => ({ produtoId: l.produtoId, tipo: l.tipo as TipoLogo })), patch),
   salvarIgnorar: (linhas, ignorada) => setLogoIgnorada(linhas.map((l) => ({ produtoId: l.produtoId, tipo: l.tipo as TipoLogo })), ignorada),
 }

@@ -89,7 +89,9 @@ export type StatusFechamento = 'aberto' | 'em_analise' | 'fechado'
 /** Campos de conciliação/fechamento comuns a oficina e logomarca (preenchidos no fluxo de cobrança). */
 export interface Fechamento {
   status?: StatusFechamento      // ausente = 'aberto'
-  valorCobrado?: number | null   // valor que o fornecedor está cobrando (digitado na conciliação)
+  qtdCobrada?: number | null     // qtd que o fornecedor pôs no relatório de fechamento (conferência)
+  valorUnitCobrado?: number | null // valor unitário que o fornecedor pôs no relatório
+  valorCobrado?: number | null   // valor que o fornecedor cobra; agora = qtdCobrada × valorUnitCobrado (gravado p/ histórico)
   conciliadoPor?: string         // nome de quem enviou p/ análise
   conciliadoEm?: string          // timestamp ISO
   fechadoPor?: string            // nome de quem fez o fechamento oficial
@@ -489,8 +491,8 @@ export async function loadPedidos(opts?: { incluirExcluidos?: boolean }): Promis
       const base = supabase!.from('op').select('id, cliente_id, numero_proposta, numero_pedido, vendedor, data_pedido, prioridade, evento, amostra, data_entrega, observacao, excluido, excluido_em, excluido_por, clientes(nome)').order('data_pedido', { ascending: false }).order('id')
       return (incluir ? base : base.eq('excluido', false)).range(from, to)
     }),
-    fetchAllRows<Record<string, unknown>>((from, to) => supabase!.from('op_produtos').select('id, op_id, uniforme_id, cor_id, tecido_id, numero_proposta, numero_pedido, vendedor, qtd, valor_unitario, prioridade, status, situacao_auto, etapa_id, progresso, responsavel, previsao_entrega, observacao, evento, amostra, grade, oficina_fornecedor_id, oficina_mes_fechamento, oficina_data_envio, oficina_valor_unitario, oficina_status, oficina_valor_cobrado, oficina_conciliado_por, oficina_conciliado_em, oficina_fechado_por, oficina_fechado_em, oficina_cobranca_ignorada, uniformes(nome), cores(nome), tecidos(nome)').order('id').range(from, to)),
-    fetchAllRows<Record<string, unknown>>((from, to) => supabase!.from('op_produto_logo').select('produto_id, tipo, fornecedor_id, mes_fechamento, data_envio, valor_unitario, status, valor_cobrado, conciliado_por, conciliado_em, fechado_por, fechado_em, cobranca_ignorada, fornecedores(nome)').order('produto_id').order('tipo').range(from, to)),
+    fetchAllRows<Record<string, unknown>>((from, to) => supabase!.from('op_produtos').select('id, op_id, uniforme_id, cor_id, tecido_id, numero_proposta, numero_pedido, vendedor, qtd, valor_unitario, prioridade, status, situacao_auto, etapa_id, progresso, responsavel, previsao_entrega, observacao, evento, amostra, grade, oficina_fornecedor_id, oficina_mes_fechamento, oficina_data_envio, oficina_valor_unitario, oficina_status, oficina_valor_cobrado, oficina_qtd_cobrada, oficina_valor_unit_cobrado, oficina_conciliado_por, oficina_conciliado_em, oficina_fechado_por, oficina_fechado_em, oficina_cobranca_ignorada, uniformes(nome), cores(nome), tecidos(nome)').order('id').range(from, to)),
+    fetchAllRows<Record<string, unknown>>((from, to) => supabase!.from('op_produto_logo').select('produto_id, tipo, fornecedor_id, mes_fechamento, data_envio, valor_unitario, status, valor_cobrado, qtd_cobrada, valor_unit_cobrado, conciliado_por, conciliado_em, fechado_por, fechado_em, cobranca_ignorada, fornecedores(nome)').order('produto_id').order('tipo').range(from, to)),
     fetchAllRows<Record<string, unknown>>((from, to) => supabase!.from('op_produto_etapa').select('produto_id, etapa_id, data_conclusao').order('produto_id').order('etapa_id').range(from, to)),
     fetchAllRows<Record<string, unknown>>((from, to) => supabase!.from('op_nf').select('id, op_id, numero, data_emissao, valor, frete_mm, frete_empresa, frete_valor').order('created_at').order('id').range(from, to)),
   ])
@@ -516,6 +518,8 @@ export async function loadPedidos(opts?: { incluirExcluidos?: boolean }): Promis
       cobrancaIgnorada: !!l.cobranca_ignorada,
       status: (l.status as StatusFechamento) ?? 'aberto',
       valorCobrado: l.valor_cobrado != null ? Number(l.valor_cobrado) : null,
+      qtdCobrada: l.qtd_cobrada != null ? Number(l.qtd_cobrada) : null,
+      valorUnitCobrado: l.valor_unit_cobrado != null ? Number(l.valor_unit_cobrado) : null,
       conciliadoPor: (l.conciliado_por as string) ?? '', conciliadoEm: (l.conciliado_em as string) ?? '',
       fechadoPor: (l.fechado_por as string) ?? '', fechadoEm: (l.fechado_em as string) ?? '',
     })
@@ -559,6 +563,8 @@ export async function loadPedidos(opts?: { incluirExcluidos?: boolean }): Promis
         cobrancaIgnorada: !!p.oficina_cobranca_ignorada,
         status: (p.oficina_status as StatusFechamento) ?? 'aberto',
         valorCobrado: p.oficina_valor_cobrado != null ? Number(p.oficina_valor_cobrado) : null,
+        qtdCobrada: p.oficina_qtd_cobrada != null ? Number(p.oficina_qtd_cobrada) : null,
+        valorUnitCobrado: p.oficina_valor_unit_cobrado != null ? Number(p.oficina_valor_unit_cobrado) : null,
         conciliadoPor: (p.oficina_conciliado_por as string) ?? '', conciliadoEm: (p.oficina_conciliado_em as string) ?? '',
         fechadoPor: (p.oficina_fechado_por as string) ?? '', fechadoEm: (p.oficina_fechado_em as string) ?? '',
       },
@@ -657,19 +663,27 @@ function logoRow(produtoId: string, l: LogoInput): Record<string, unknown> {
 // Conciliação / fechamento de cobrança (oficina e logomarca)
 // ---------------------------------------------------------------------------
 
-/** Salva o valor que a OFICINA está cobrando (conciliação) para um item. */
-export async function setOficinaValorCobrado(produtoId: string, valor: number | null): Promise<void> {
+/** Cobrança conferida de um item: qtd e valor unitário que o fornecedor pôs no
+ *  relatório + o total (= qtd × unit). Null em todos = conferência limpa. */
+export interface CobrancaInput { qtd: number | null; unit: number | null; total: number | null }
+
+/** Salva a cobrança conferida da OFICINA (qtd + valor unitário + total do fornecedor). */
+export async function setOficinaCobranca(produtoId: string, c: CobrancaInput): Promise<void> {
   invalidate('op:')
   if (!supabase) return
-  const { error } = await supabase.from('op_produtos').update({ oficina_valor_cobrado: valor }).eq('id', produtoId)
+  const { error } = await supabase.from('op_produtos')
+    .update({ oficina_qtd_cobrada: c.qtd, oficina_valor_unit_cobrado: c.unit, oficina_valor_cobrado: c.total })
+    .eq('id', produtoId)
   if (error) throw new Error(error.message)
 }
 
-/** Salva o valor que a LOGOMARCA (tipo) está cobrando (conciliação) para um item. */
-export async function setLogoValorCobrado(produtoId: string, tipo: TipoLogo, valor: number | null): Promise<void> {
+/** Salva a cobrança conferida da LOGOMARCA (tipo): qtd + valor unitário + total. */
+export async function setLogoCobranca(produtoId: string, tipo: TipoLogo, c: CobrancaInput): Promise<void> {
   invalidate('op:')
   if (!supabase) return
-  const { error } = await supabase.from('op_produto_logo').update({ valor_cobrado: valor }).eq('produto_id', produtoId).eq('tipo', tipo)
+  const { error } = await supabase.from('op_produto_logo')
+    .update({ qtd_cobrada: c.qtd, valor_unit_cobrado: c.unit, valor_cobrado: c.total })
+    .eq('produto_id', produtoId).eq('tipo', tipo)
   if (error) throw new Error(error.message)
 }
 
