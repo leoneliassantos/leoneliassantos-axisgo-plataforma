@@ -445,17 +445,14 @@ function FaturamentoView() {
             <Kpi lbl="Produtos" valor={fmt0(tot.produtos)} foot={kpi.melhorMes ? `melhor: ${kpi.melhorMes.label}` : undefined} tip="Nº de produtos distintos faturados no período (rodapé: mês de maior faturamento)." />
           </div>
 
-          {/* Resto da tela em 2 linhas. Linha 1 (auto) = DRE completa + waterfall;
-              DRE nunca é cortada. Linha 2 (1fr) = Curva ABC (menor) + Faturamento no tempo. */}
+          {/* 2 linhas. Linha 1 (auto) = DRE (esq) + Faturamento no tempo (dir); DRE nunca
+              é cortada. Linha 2 (1fr) = Curva ABC em largura cheia (Pareto + resumo). */}
           <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-3 lg:grid-cols-5">
             <div className="min-h-0 lg:col-span-2"><Cascata tot={tot} /></div>
-            <TileC className="lg:col-span-3" titulo="DRE — proporções (waterfall)" tip="Da Receita Bruta descem as deduções (ICMS, PIS, COFINS, IPI, ICMS ST) até a Receita Líquida. Passe o mouse para ver valor e % sobre a Receita Bruta.">
-              <Waterfall tot={tot} />
-            </TileC>
-            <div className="min-h-0 lg:col-span-3 lg:h-full"><CurvaABC abc={abc} onLista={() => setModal('abc')} /></div>
-            <TileC className="lg:col-span-2" titulo="Faturamento no tempo" tip="Faturamento (Total da Nota Fiscal) por mês de emissão, dentro do período." action={<BotaoLista onClick={() => setModal('meses')} />}>
+            <TileC className="lg:col-span-3" titulo="Faturamento no tempo" tip="Faturamento (Total da Nota Fiscal) por mês de emissão, dentro do período." action={<BotaoLista onClick={() => setModal('meses')} />}>
               <BarrasMes serie={porMes} totalBruta={tot.bruta} />
             </TileC>
+            <div className="min-h-0 lg:col-span-5 lg:h-full"><CurvaABC abc={abc} onLista={() => setModal('abc')} /></div>
           </div>
         </div>
       )}
@@ -745,75 +742,6 @@ function ParetoChart({ itens }: { itens: ABCItem[] }) {
           Faturamento: <b>{reais(h.bruta)}</b><br />
           <span className="text-muted">Individual {pctFixo(h.share)} · Acum. {pctFixo(h.cumShare)}</span><br />
           <span style={{ color: corClasse(h.classe) }}>● Classe {h.classe}</span>
-        </ChartTip>
-      )}
-    </div>
-  )
-}
-
-/* ============================ Waterfall da DRE ============================ */
-function Waterfall({ tot }: { tot: { bruta: number; icms: number; pis: number; cofins: number; ipi: number; icmsSt: number; liquida: number } }) {
-  const { ref, dim } = useMedido()
-  const { w: W, h: H } = dim
-  const PADL = 48, PADR = 12, PADT = 12, PADB = 34
-  const [hover, setHover] = useState<{ i: number; x: number; y: number } | null>(null)
-  // passos: Receita Bruta (total) → deduções (descem) → Receita Líquida (total)
-  const steps = useMemo(() => {
-    const ded = [
-      { label: 'ICMS', valor: tot.icms }, { label: 'PIS', valor: tot.pis }, { label: 'COFINS', valor: tot.cofins },
-      { label: 'IPI', valor: tot.ipi }, { label: 'ICMS ST', valor: tot.icmsSt },
-    ]
-    const out: { label: string; valor: number; base: number; topo: number; tipo: 'total' | 'ded' }[] = []
-    out.push({ label: 'Rec. Bruta', valor: tot.bruta, base: 0, topo: tot.bruta, tipo: 'total' })
-    let run = tot.bruta
-    for (const d of ded) { out.push({ label: d.label, valor: d.valor, base: run - d.valor, topo: run, tipo: 'ded' }); run -= d.valor }
-    out.push({ label: 'Rec. Líq.', valor: tot.liquida, base: 0, topo: tot.liquida, tipo: 'total' })
-    return out
-  }, [tot])
-  const n = steps.length
-  const maxVal = Math.max(1, tot.bruta)
-  const bw = (W - PADL - PADR) / n
-  const y = (v: number) => PADT + (1 - v / maxVal) * (H - PADT - PADB)
-  const onMove = (e: ReactMouseEvent) => {
-    const r = ref.current!.getBoundingClientRect()
-    const mx = e.clientX - r.left, my = e.clientY - r.top
-    const i = Math.floor((mx - PADL) / bw)
-    setHover(i >= 0 && i < n ? { i, x: mx, y: my } : null)
-  }
-  const ticks = 3
-  const h = hover ? steps[hover.i] : null
-  return (
-    <div ref={ref} className="relative h-full w-full" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
-      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: 'block' }}>
-        {Array.from({ length: ticks + 1 }, (_, i) => {
-          const v = (maxVal * i) / ticks
-          return (
-            <g key={`g${i}`}>
-              <line x1={PADL} x2={W - PADR} y1={y(v)} y2={y(v)} stroke="#ececec" strokeWidth={1} />
-              <text x={PADL - 5} y={y(v) + 3} textAnchor="end" fontSize={9} fill="#999">{fmtCompacto(v)}</text>
-            </g>
-          )
-        })}
-        {steps.map((s, i) => {
-          const x = PADL + i * bw + bw * 0.14
-          const w = Math.max(1, bw * 0.72)
-          const yTop = y(s.topo), yBase = y(s.base)
-          const cor = s.tipo === 'total' ? (i === 0 ? COR_BRUTA : COR_LIQ) : COR_IMP
-          return (
-            <g key={`s${i}`}>
-              {/* conector até o próximo passo */}
-              {i < n - 1 && <line x1={x + w} x2={PADL + (i + 1) * bw + bw * 0.14} y1={y(steps[i + 1].tipo === 'ded' ? s.base : steps[i + 1].topo)} y2={y(steps[i + 1].tipo === 'ded' ? s.base : steps[i + 1].topo)} stroke="#cbd5e1" strokeWidth={1} strokeDasharray="2 2" />}
-              <rect x={x} y={yTop} width={w} height={Math.max(1, yBase - yTop)} rx={1.5} fill={cor} opacity={hover && hover.i !== i ? 0.5 : 1} />
-              <text x={x + w / 2} y={yTop - 3} textAnchor="middle" fontSize={8.5} fill="#555">{fmtCompacto(s.valor)}</text>
-              <text x={x + w / 2} y={H - 8} textAnchor="middle" fontSize={8.5} fill="#666">{s.label}</text>
-            </g>
-          )
-        })}
-      </svg>
-      {h && (
-        <ChartTip x={hover!.x} y={hover!.y}>
-          <b className="text-ink">{h.tipo === 'total' ? h.label : `(−) ${h.label}`}</b><br />
-          <b>{reais(h.valor)}</b>{tot.bruta > 0 ? <> <span className="text-muted">({pctFixo(h.valor / tot.bruta)} da Rec. Bruta)</span></> : null}
         </ChartTip>
       )}
     </div>
