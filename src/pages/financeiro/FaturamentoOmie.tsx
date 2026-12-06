@@ -375,7 +375,9 @@ function FaturamentoView() {
     // + a tarja de rodapé; usar window.innerHeight superestimava e gerava scrollbar.
     const main = el.closest('main')
     const bottom = main ? main.getBoundingClientRect().bottom : window.innerHeight
-    setAltura(Math.max(320, bottom - top - 48))
+    // O root usa -mb-10 para cancelar o pb-10 (40px) do wrapper do AppLayout, então
+    // aqui descontamos só uma folga mínima — o dashboard preenche até o rodapé, sem vão.
+    setAltura(Math.max(320, bottom - top - 8))
   }, [])
   useLayoutEffect(() => { calcAltura() })
   useEffect(() => { window.addEventListener('resize', calcAltura); return () => window.removeEventListener('resize', calcAltura) }, [calcAltura])
@@ -413,7 +415,7 @@ function FaturamentoView() {
   const filtrosAtivos = ((de && de !== `${anoRef}-01-01`) || (ate && ate !== `${anoRef}-12-31`)) ? 1 : 0
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="-mb-10 flex flex-col gap-3">
       {/* Toolbar slim: só título + Opções (libera altura para os gráficos). */}
       <div className="flex flex-none items-center gap-2">
         <span className="text-sm font-semibold text-ink">Faturamento</span>
@@ -656,19 +658,19 @@ function CurvaABC({ abc, onLista }: { abc: { itens: ABCItem[]; resumo: ABCResumo
 function ResumoABC({ resumo, totalProdutos }: { resumo: ABCResumo[]; totalProdutos: number }) {
   const a = resumo.find((r) => r.classe === 'A')
   return (
-    <div className="flex w-full min-h-0 flex-none flex-col gap-1.5 overflow-y-auto lg:w-48">
+    <div className="flex w-full min-h-0 flex-none flex-col gap-1 overflow-y-auto lg:w-56">
       {resumo.map((r) => (
         <div key={r.classe} className="flex items-center gap-2 rounded-lg border border-line px-2 py-1">
-          <span className="grid h-7 w-7 flex-none place-items-center rounded-md text-[13px] font-bold" style={{ background: corClasse(r.classe), color: r.classe === 'C' ? '#334155' : '#fff' }}>{r.classe}</span>
-          <div className="min-w-0 flex-1">
-            <div className="text-[12.5px] font-bold tabular-nums text-ink">{reais(r.bruta)}</div>
-            <div className="text-[10px] text-muted">{fmt0(r.n)} produto{r.n === 1 ? '' : 's'} · {pctFixo(r.share)} do fat.</div>
+          <span className="grid h-6 w-6 flex-none place-items-center rounded-md text-[12px] font-bold" style={{ background: corClasse(r.classe), color: r.classe === 'C' ? '#334155' : '#fff' }}>{r.classe}</span>
+          <div className="min-w-0 flex-1 leading-tight">
+            <div className="text-[12px] font-bold tabular-nums text-ink">{reais(r.bruta)}</div>
+            <div className="text-[9.5px] text-muted">{fmt0(r.n)} prod{r.n === 1 ? '' : 's'} · {pctFixo(r.share)} do fat.</div>
           </div>
         </div>
       ))}
       {a && (
-        <p className="text-[10.5px] leading-snug text-muted">
-          <b className="text-ink">{fmt0(a.n)}</b> produto{a.n === 1 ? '' : 's'} ({totalProdutos > 0 ? pctFixo(a.n / totalProdutos) : '—'} do catálogo) ≈ <b className="text-ink">80%</b> do faturamento.
+        <p className="text-[10px] leading-snug text-muted">
+          <b className="text-ink">{fmt0(a.n)}</b> prod{a.n === 1 ? '' : 's'} ({totalProdutos > 0 ? pctFixo(a.n / totalProdutos) : '—'} do catálogo) ≈ <b className="text-ink">80%</b> do faturamento.
         </p>
       )}
     </div>
