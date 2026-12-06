@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { supabase, fetchAllRows } from '../../lib/supabase'
 import { useAuth } from '../../auth/AuthContext'
 import { GuiaUpload } from '../../components/GuiaUpload'
@@ -238,6 +238,7 @@ function FaturamentoView() {
   const [de, setDe] = useState('')
   const [ate, setAte] = useState('')
   const [filtrosAbertos, setFiltrosAbertos] = useState(true)
+  const [modal, setModal] = useState<null | 'meses' | 'abc'>(null)
 
   useEffect(() => {
     const ano = anoVigente()
@@ -337,16 +338,17 @@ function FaturamentoView() {
 
   // Melhor mês (maior faturamento) — calculado após porMes abaixo.
 
-  // Faturamento por mês (pela data de emissão).
+  // Faturamento por mês (pela data de emissão): bruto + líquido.
   const porMes = useMemo(() => {
-    const m = new Map<string, number>()
+    const m = new Map<string, { bruta: number; liquida: number }>()
     for (const r of filtradas) {
       if (!r.dataEmissao) continue
       const k = r.dataEmissao.slice(0, 7)
-      m.set(k, (m.get(k) || 0) + r.totalNf)
+      let o = m.get(k); if (!o) { o = { bruta: 0, liquida: 0 }; m.set(k, o) }
+      o.bruta += r.totalNf; o.liquida += r.totalNf - deducoesDe(r)
     }
     return Array.from(m.entries()).sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, v]) => { const [y, mo] = k.split('-').map(Number); return { label: `${MESES[mo - 1]}/${String(y).slice(2)}`, valor: v } })
+      .map(([k, v]) => { const [y, mo] = k.split('-').map(Number); return { key: k, label: `${MESES[mo - 1]}/${String(y).slice(2)}`, bruta: v.bruta, liquida: v.liquida } })
   }, [filtradas])
 
   // KPIs derivados (todos com guard contra divisão por zero).
@@ -356,7 +358,7 @@ function FaturamentoView() {
     const classeA = abc.resumo.find((r) => r.classe === 'A') ?? { n: 0, share: 0 }
     const descontoPct = tot.merc > 0 ? tot.desconto / tot.merc : 0
     const ticketMedio = tot.produtos > 0 ? tot.bruta / tot.produtos : 0
-    const melhorMes = porMes.reduce<{ label: string; valor: number } | null>((best, p) => (!best || p.valor > best.valor ? p : best), null)
+    const melhorMes = porMes.reduce<{ label: string; bruta: number } | null>((best, p) => (!best || p.bruta > best.bruta ? { label: p.label, bruta: p.bruta } : best), null)
     return { cargaTrib, margemLiq, classeAN: classeA.n, classeAShare: classeA.share, descontoPct, ticketMedio, melhorMes }
   }, [tot, abc, porMes])
 
@@ -454,17 +456,23 @@ function FaturamentoView() {
             <Kpi lbl="Produtos" valor={fmt0(tot.produtos)} foot={kpi.melhorMes ? `melhor: ${kpi.melhorMes.label}` : undefined} tip="Nº de produtos distintos faturados no período (rodapé: mês de maior faturamento)." />
           </div>
 
-          {/* Resto da tela: linha 1 (DRE/cascata + faturamento no tempo) e linha 2
-              (Curva ABC + resumo A/B/C) ocupando o restante; corpos rolam por dentro. */}
-          <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,0.9fr)_minmax(0,1.1fr)] gap-3 lg:grid-cols-3">
-            <div className="min-h-0 lg:col-span-1"><Cascata tot={tot} /></div>
-            <TileC className="lg:col-span-2" titulo="Faturamento no tempo" tip="Faturamento (Total da Nota Fiscal) por mês de emissão, dentro do período.">
-              <BarrasMes serie={porMes} />
+          {/* Resto da tela em 2 linhas. Linha 1 (auto) = DRE completa + waterfall;
+              DRE nunca é cortada. Linha 2 (1fr) = Curva ABC (menor) + Faturamento no tempo. */}
+          <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-3 lg:grid-cols-5">
+            <div className="min-h-0 lg:col-span-2"><Cascata tot={tot} /></div>
+            <TileC className="lg:col-span-3" titulo="DRE — proporções (waterfall)" tip="Da Receita Bruta descem as deduções (ICMS, PIS, COFINS, IPI, ICMS ST) até a Receita Líquida. Passe o mouse para ver valor e % sobre a Receita Bruta.">
+              <Waterfall tot={tot} />
             </TileC>
-            <div className="min-h-0 lg:col-span-3"><CurvaABC abc={abc} /></div>
+            <div className="min-h-0 lg:col-span-3 lg:h-full"><CurvaABC abc={abc} onLista={() => setModal('abc')} /></div>
+            <TileC className="lg:col-span-2" titulo="Faturamento no tempo" tip="Faturamento (Total da Nota Fiscal) por mês de emissão, dentro do período." action={<BotaoLista onClick={() => setModal('meses')} />}>
+              <BarrasMes serie={porMes} totalBruta={tot.bruta} />
+            </TileC>
           </div>
         </div>
       )}
+
+      {modal === 'meses' && <ModalListaMeses meses={porMes} totalBruta={tot.bruta} onClose={() => setModal(null)} />}
+      {modal === 'abc' && <ModalListaABC abc={abc} onClose={() => setModal(null)} />}
     </div>
   )
 }
@@ -484,54 +492,92 @@ function Cascata({ tot }: { tot: { bruta: number; icms: number; pis: number; cof
     { label: 'Receita Líquida', valor: tot.liquida, forte: true },
   ]
   return (
-    <div className="flex min-h-0 flex-col rounded-xl border border-line bg-surface p-3 shadow-card">
-      <div className="mb-1 flex flex-none items-center gap-1"><h3 className="text-[12px] font-bold text-ink">Receita Bruta → Líquida</h3><Info tip="Da Receita Bruta (Total da NF) descontam-se os tributos sobre a venda até a Receita Líquida. O % de cada imposto é sobre a Receita Bruta. Os impostos aproximados (IBPT) não entram." /></div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-      <table className="w-full text-[12.5px]">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-line bg-surface p-3 shadow-card">
+      <div className="mb-1 flex flex-none items-center gap-1"><h3 className="text-[12px] font-bold text-ink">DRE — Receita Bruta → Líquida</h3><Info tip="Da Receita Bruta (Total da NF) descontam-se os tributos sobre a venda até a Receita Líquida. O % de cada imposto é sobre a Receita Bruta. Os impostos aproximados (IBPT) não entram." /></div>
+      <table className="w-full flex-none text-[12px]">
         <tbody>
           {linhas.map((l, i) => (
             <tr key={i} className="border-b border-line/60" style={{ background: l.forte ? '#eef1f6' : undefined }}>
-              <td className="py-2 pr-4 text-ink" style={{ fontWeight: l.forte ? 700 : 400, paddingLeft: l.deducao ? 18 : 6 }}>{l.label}</td>
-              <td className="py-2 pr-2 text-right tabular-nums" style={{ fontWeight: l.forte ? 700 : 400, color: l.deducao ? COR_IMP : l.forte ? '#1b1815' : undefined }}>
+              <td className="py-1 pr-4 text-ink" style={{ fontWeight: l.forte ? 700 : 400, paddingLeft: l.deducao ? 16 : 6 }}>{l.label}</td>
+              <td className="py-1 pr-2 text-right tabular-nums" style={{ fontWeight: l.forte ? 700 : 400, color: l.deducao ? COR_IMP : l.forte ? '#1b1815' : undefined }}>
                 {`R$ ${fmt2(l.valor)}`}
-                {l.deducao && <div className="text-[10px] font-normal text-muted">{pctBase(l.valor)}</div>}
+                {l.deducao && <span className="ml-2 text-[10px] font-normal text-muted">{pctBase(l.valor)}</span>}
               </td>
             </tr>
           ))}
           {/* Margem Líquida = Receita Líquida ÷ Receita Bruta */}
           <tr>
-            <td className="py-1.5 pr-4 italic text-muted" style={{ paddingLeft: 6, fontSize: 11 }}>Margem Líquida</td>
-            <td className="py-1.5 pr-2 text-right italic tabular-nums text-muted" style={{ fontSize: 11 }}>{b > 0 ? pctFixo(tot.liquida / b) : '—'}</td>
+            <td className="py-1 pr-4 italic text-muted" style={{ paddingLeft: 6, fontSize: 11 }}>Margem Líquida</td>
+            <td className="py-1 pr-2 text-right italic tabular-nums text-muted" style={{ fontSize: 11 }}>{b > 0 ? pctFixo(tot.liquida / b) : '—'}</td>
           </tr>
         </tbody>
       </table>
-      </div>
     </div>
   )
 }
 
-function TileC({ titulo, tip, className, children }: { titulo: string; tip: string; className?: string; children: ReactNode }) {
+function TileC({ titulo, tip, className, action, children }: { titulo: string; tip: string; className?: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <div className={`flex h-full min-h-[200px] flex-col rounded-xl border border-line bg-surface p-3 shadow-card ${className ?? ''}`}>
-      <div className="mb-1 flex flex-none items-center gap-1"><h3 className="text-[12px] font-bold text-ink">{titulo}</h3><Info tip={tip} /></div>
+    <div className={`flex h-full min-h-[180px] flex-col rounded-xl border border-line bg-surface p-3 shadow-card ${className ?? ''}`}>
+      <div className="mb-1 flex flex-none items-center gap-1"><h3 className="text-[12px] font-bold text-ink">{titulo}</h3><Info tip={tip} />{action && <div className="ml-auto">{action}</div>}</div>
       <div className="relative min-h-0 flex-1">{children}</div>
     </div>
   )
 }
 
+// Botão "Lista" (ícone) usado nos cabeçalhos para abrir o modal de composição.
+function BotaoLista({ onClick }: { onClick: () => void }) {
+  return (
+    <button onClick={onClick} title="Ver lista detalhada" className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 text-[10.5px] font-semibold text-ink transition hover:bg-paper">
+      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" strokeLinecap="round" /></svg>
+      Lista
+    </button>
+  )
+}
+
+/* Modal simples (fecha só pelo X — padrão de pop-up do Leon: clicar fora NÃO fecha). */
+function Overlay({ children, onClose, wide }: { children: ReactNode; onClose: () => void; wide?: boolean }) {
+  return (
+    <div className="fixed inset-0 z-[80] grid place-items-center bg-black/40 p-4">
+      <div className={`relative flex max-h-[86vh] w-full ${wide ? 'max-w-3xl' : 'max-w-lg'} flex-col rounded-2xl bg-white p-5 shadow-2xl`}>
+        <button onClick={onClose} className="absolute right-4 top-4 text-muted transition hover:text-ink" aria-label="Fechar">✕</button>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+// Tooltip flutuante dos gráficos (segue o cursor dentro do quadro).
+function ChartTip({ x, y, children }: { x: number; y: number; children: ReactNode }) {
+  return (
+    <div className="pointer-events-none absolute z-20 whitespace-nowrap rounded-md border border-line bg-white px-2 py-1 text-[11px] leading-tight shadow-lg" style={{ left: x, top: y, transform: 'translate(-50%, calc(-100% - 10px))' }}>
+      {children}
+    </div>
+  )
+}
+
 /* ============================ faturamento por mês (barras) ============================ */
-function BarrasMes({ serie }: { serie: { label: string; valor: number }[] }) {
+type MesItem = { key: string; label: string; bruta: number; liquida: number }
+function BarrasMes({ serie, totalBruta }: { serie: MesItem[]; totalBruta: number }) {
   const { ref, dim } = useMedido()
   const { w: W, h: H } = dim
   const PADL = 48, PADR = 12, PADT = 10, PADB = 24
   const n = serie.length
+  const [hover, setHover] = useState<{ i: number; x: number; y: number } | null>(null)
   if (!n) return <p className="grid h-full place-items-center text-sm text-muted">Sem faturamento no período.</p>
-  const max = Math.max(1, ...serie.map((p) => p.valor))
+  const max = Math.max(1, ...serie.map((p) => p.bruta))
   const bw = (W - PADL - PADR) / n
   const y = (v: number) => PADT + (1 - v / max) * (H - PADT - PADB)
   const ticks = 3
+  const onMove = (e: ReactMouseEvent) => {
+    const r = ref.current!.getBoundingClientRect()
+    const mx = e.clientX - r.left, my = e.clientY - r.top
+    const i = Math.floor((mx - PADL) / bw)
+    setHover(i >= 0 && i < n ? { i, x: mx, y: my } : null)
+  }
+  const h = hover ? serie[hover.i] : null
   return (
-    <div ref={ref} className="h-full w-full">
+    <div ref={ref} className="relative h-full w-full" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
       <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: 'block' }}>
         {Array.from({ length: ticks + 1 }, (_, i) => {
           const v = (max * i) / ticks
@@ -545,15 +591,22 @@ function BarrasMes({ serie }: { serie: { label: string; valor: number }[] }) {
         {serie.map((p, i) => {
           const x = PADL + i * bw + bw * 0.15
           const w = bw * 0.7
-          const top = y(p.valor)
+          const top = y(p.bruta)
           return (
             <g key={i}>
-              <rect x={x} y={top} width={w} height={Math.max(0, H - PADB - top)} rx={2} fill={COR_BRUTA}><title>{`${p.label}: ${reais(p.valor)}`}</title></rect>
+              <rect x={x} y={top} width={w} height={Math.max(0, H - PADB - top)} rx={2} fill={COR_BRUTA} opacity={hover && hover.i !== i ? 0.5 : 1} />
               <text x={x + w / 2} y={H - 8} textAnchor="middle" fontSize={10} fill="#666">{p.label}</text>
             </g>
           )
         })}
       </svg>
+      {h && (
+        <ChartTip x={hover!.x} y={hover!.y}>
+          <b className="text-ink">{h.label}</b><br />
+          Faturamento: <b>{reais(h.bruta)}</b>{totalBruta > 0 ? ` (${pctFixo(h.bruta / totalBruta)})` : ''}<br />
+          <span className="text-muted">Receita Líquida: {reais(h.liquida)}</span>
+        </ChartTip>
+      )}
     </div>
   )
 }
@@ -562,12 +615,13 @@ function BarrasMes({ serie }: { serie: { label: string; valor: number }[] }) {
 type ABCItem = { codigo: string; nome: string; bruta: number; liquida: number; share: number; cumShare: number; classe: 'A' | 'B' | 'C' }
 type ABCResumo = { classe: 'A' | 'B' | 'C'; n: number; bruta: number; share: number }
 
-function CurvaABC({ abc }: { abc: { itens: ABCItem[]; resumo: ABCResumo[]; totalBruta: number } }) {
+function CurvaABC({ abc, onLista }: { abc: { itens: ABCItem[]; resumo: ABCResumo[]; totalBruta: number }; onLista: () => void }) {
   return (
     <div className="flex h-full min-h-0 flex-col rounded-xl border border-line bg-surface shadow-card">
       <div className="flex flex-none items-center gap-2 border-b border-line px-4 py-2">
         <h3 className="text-[12px] font-bold text-ink">Curva ABC — produtos por faturamento</h3>
         <Info tip="Pareto por faturamento em R$ (a base do Omie não traz quantidade). Classe A = produtos que somam até 80% do faturamento; B = 80–95%; C = 95–100%. A linha é o % acumulado." />
+        <BotaoLista onClick={onLista} />
         <div className="ml-auto flex items-center gap-2.5 text-[10px] text-muted">
           <span className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: COR_A }} />A</span>
           <span className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: COR_B }} />B</span>
@@ -610,6 +664,7 @@ function ParetoChart({ itens }: { itens: ABCItem[] }) {
   const { w: W, h: H } = dim
   const PADL = 46, PADR = 34, PADT = 10, PADB = 20
   const n = itens.length
+  const [hover, setHover] = useState<{ i: number; x: number; y: number } | null>(null)
   if (!n) return <p className="grid h-full place-items-center text-sm text-muted">Sem produtos no período.</p>
   const maxBar = Math.max(1, ...itens.map((i) => i.bruta))
   const bw = (W - PADL - PADR) / n
@@ -619,8 +674,15 @@ function ParetoChart({ itens }: { itens: ABCItem[] }) {
   const linePts = itens.map((it, i) => `${xc(i)},${yPct(it.cumShare)}`).join(' ')
   const ticks = 4
   const labelEvery = Math.max(1, Math.ceil(n / 8))
+  const onMove = (e: ReactMouseEvent) => {
+    const r = ref.current!.getBoundingClientRect()
+    const mx = e.clientX - r.left, my = e.clientY - r.top
+    const i = Math.floor((mx - PADL) / bw)
+    setHover(i >= 0 && i < n ? { i, x: mx, y: my } : null)
+  }
+  const h = hover ? itens[hover.i] : null
   return (
-    <div ref={ref} className="h-full w-full">
+    <div ref={ref} className="relative h-full w-full" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
       <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: 'block' }}>
         {/* grade + eixo R$ (esq) */}
         {Array.from({ length: ticks + 1 }, (_, i) => {
@@ -647,9 +709,7 @@ function ParetoChart({ itens }: { itens: ABCItem[] }) {
           const w = Math.max(1, bw * 0.76)
           const top = yBar(it.bruta)
           return (
-            <rect key={`b${i}`} x={x} y={top} width={w} height={Math.max(0, H - PADB - top)} fill={corClasse(it.classe)}>
-              <title>{`${it.codigo ? it.codigo + ' · ' : ''}${it.nome}\nFaturamento: ${reais(it.bruta)}\nIndividual: ${pctFixo(it.share)}\nAcumulado: ${pctFixo(it.cumShare)}\nClasse ${it.classe}`}</title>
-            </rect>
+            <rect key={`b${i}`} x={x} y={top} width={w} height={Math.max(0, H - PADB - top)} fill={corClasse(it.classe)} opacity={hover && hover.i !== i ? 0.5 : 1} />
           )
         })}
         {/* linha de % acumulado */}
@@ -660,7 +720,166 @@ function ParetoChart({ itens }: { itens: ABCItem[] }) {
           ? <text key={`x${i}`} x={xc(i)} y={H - 6} textAnchor="middle" fontSize={7.5} fill="#888">{it.codigo || (i + 1)}</text>
           : null)}
       </svg>
+      {h && (
+        <ChartTip x={hover!.x} y={hover!.y}>
+          <b className="text-ink">{h.codigo ? `${h.codigo} · ` : ''}{h.nome}</b><br />
+          Faturamento: <b>{reais(h.bruta)}</b><br />
+          <span className="text-muted">Individual {pctFixo(h.share)} · Acum. {pctFixo(h.cumShare)}</span><br />
+          <span style={{ color: corClasse(h.classe) }}>● Classe {h.classe}</span>
+        </ChartTip>
+      )}
     </div>
+  )
+}
+
+/* ============================ Waterfall da DRE ============================ */
+function Waterfall({ tot }: { tot: { bruta: number; icms: number; pis: number; cofins: number; ipi: number; icmsSt: number; liquida: number } }) {
+  const { ref, dim } = useMedido()
+  const { w: W, h: H } = dim
+  const PADL = 48, PADR = 12, PADT = 12, PADB = 34
+  const [hover, setHover] = useState<{ i: number; x: number; y: number } | null>(null)
+  // passos: Receita Bruta (total) → deduções (descem) → Receita Líquida (total)
+  const steps = useMemo(() => {
+    const ded = [
+      { label: 'ICMS', valor: tot.icms }, { label: 'PIS', valor: tot.pis }, { label: 'COFINS', valor: tot.cofins },
+      { label: 'IPI', valor: tot.ipi }, { label: 'ICMS ST', valor: tot.icmsSt },
+    ]
+    const out: { label: string; valor: number; base: number; topo: number; tipo: 'total' | 'ded' }[] = []
+    out.push({ label: 'Rec. Bruta', valor: tot.bruta, base: 0, topo: tot.bruta, tipo: 'total' })
+    let run = tot.bruta
+    for (const d of ded) { out.push({ label: d.label, valor: d.valor, base: run - d.valor, topo: run, tipo: 'ded' }); run -= d.valor }
+    out.push({ label: 'Rec. Líq.', valor: tot.liquida, base: 0, topo: tot.liquida, tipo: 'total' })
+    return out
+  }, [tot])
+  const n = steps.length
+  const maxVal = Math.max(1, tot.bruta)
+  const bw = (W - PADL - PADR) / n
+  const y = (v: number) => PADT + (1 - v / maxVal) * (H - PADT - PADB)
+  const onMove = (e: ReactMouseEvent) => {
+    const r = ref.current!.getBoundingClientRect()
+    const mx = e.clientX - r.left, my = e.clientY - r.top
+    const i = Math.floor((mx - PADL) / bw)
+    setHover(i >= 0 && i < n ? { i, x: mx, y: my } : null)
+  }
+  const ticks = 3
+  const h = hover ? steps[hover.i] : null
+  return (
+    <div ref={ref} className="relative h-full w-full" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: 'block' }}>
+        {Array.from({ length: ticks + 1 }, (_, i) => {
+          const v = (maxVal * i) / ticks
+          return (
+            <g key={`g${i}`}>
+              <line x1={PADL} x2={W - PADR} y1={y(v)} y2={y(v)} stroke="#ececec" strokeWidth={1} />
+              <text x={PADL - 5} y={y(v) + 3} textAnchor="end" fontSize={9} fill="#999">{fmtCompacto(v)}</text>
+            </g>
+          )
+        })}
+        {steps.map((s, i) => {
+          const x = PADL + i * bw + bw * 0.14
+          const w = Math.max(1, bw * 0.72)
+          const yTop = y(s.topo), yBase = y(s.base)
+          const cor = s.tipo === 'total' ? (i === 0 ? COR_BRUTA : COR_LIQ) : COR_IMP
+          return (
+            <g key={`s${i}`}>
+              {/* conector até o próximo passo */}
+              {i < n - 1 && <line x1={x + w} x2={PADL + (i + 1) * bw + bw * 0.14} y1={y(steps[i + 1].tipo === 'ded' ? s.base : steps[i + 1].topo)} y2={y(steps[i + 1].tipo === 'ded' ? s.base : steps[i + 1].topo)} stroke="#cbd5e1" strokeWidth={1} strokeDasharray="2 2" />}
+              <rect x={x} y={yTop} width={w} height={Math.max(1, yBase - yTop)} rx={1.5} fill={cor} opacity={hover && hover.i !== i ? 0.5 : 1} />
+              <text x={x + w / 2} y={yTop - 3} textAnchor="middle" fontSize={8.5} fill="#555">{fmtCompacto(s.valor)}</text>
+              <text x={x + w / 2} y={H - 8} textAnchor="middle" fontSize={8.5} fill="#666">{s.label}</text>
+            </g>
+          )
+        })}
+      </svg>
+      {h && (
+        <ChartTip x={hover!.x} y={hover!.y}>
+          <b className="text-ink">{h.tipo === 'total' ? h.label : `(−) ${h.label}`}</b><br />
+          <b>{reais(h.valor)}</b>{tot.bruta > 0 ? <> <span className="text-muted">({pctFixo(h.valor / tot.bruta)} da Rec. Bruta)</span></> : null}
+        </ChartTip>
+      )}
+    </div>
+  )
+}
+
+/* ============================ modais de lista ============================ */
+function ModalListaMeses({ meses, totalBruta, onClose }: { meses: MesItem[]; totalBruta: number; onClose: () => void }) {
+  return (
+    <Overlay onClose={onClose} wide>
+      <h3 className="text-[15px] font-bold text-ink">Faturamento por mês</h3>
+      <p className="mt-0.5 text-[12px] text-muted">{meses.length} {meses.length === 1 ? 'mês' : 'meses'} no período.</p>
+      <div className="mt-3 min-h-0 flex-1 overflow-auto rounded-lg border border-line">
+        <table className="w-full text-left text-[12.5px]">
+          <thead className="sticky top-0 bg-paper text-[11px] uppercase tracking-wide text-muted">
+            <tr>
+              <th className="px-3 py-2 font-semibold">Mês</th>
+              <th className="px-3 py-2 text-right font-semibold">Faturamento</th>
+              <th className="px-3 py-2 text-right font-semibold">% do total</th>
+              <th className="px-3 py-2 text-right font-semibold">Receita Líquida</th>
+            </tr>
+          </thead>
+          <tbody className="tabular-nums">
+            {meses.map((m) => (
+              <tr key={m.key} className="border-t border-line/60 hover:bg-paper/50">
+                <td className="px-3 py-1.5 text-ink">{m.label}</td>
+                <td className="px-3 py-1.5 text-right font-semibold text-ink">{reais(m.bruta)}</td>
+                <td className="px-3 py-1.5 text-right text-muted">{totalBruta > 0 ? pctFixo(m.bruta / totalBruta) : '—'}</td>
+                <td className="px-3 py-1.5 text-right" style={{ color: COR_LIQ }}>{reais(m.liquida)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="border-t-2 border-line bg-paper font-bold text-ink">
+              <td className="px-3 py-2">Total</td>
+              <td className="px-3 py-2 text-right tabular-nums">{reais(meses.reduce((s, m) => s + m.bruta, 0))}</td>
+              <td className="px-3 py-2 text-right">{totalBruta > 0 ? '100,0%' : '—'}</td>
+              <td className="px-3 py-2 text-right tabular-nums">{reais(meses.reduce((s, m) => s + m.liquida, 0))}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </Overlay>
+  )
+}
+
+function ModalListaABC({ abc, onClose }: { abc: { itens: ABCItem[]; resumo: ABCResumo[]; totalBruta: number }; onClose: () => void }) {
+  const [classe, setClasse] = useState<'A' | 'B' | 'C'>('A')
+  const itens = abc.itens.filter((i) => i.classe === classe)
+  const resumo = abc.resumo.find((r) => r.classe === classe) ?? { classe, n: 0, bruta: 0, share: 0 }
+  return (
+    <Overlay onClose={onClose} wide>
+      <h3 className="text-[15px] font-bold text-ink">Curva ABC — produtos</h3>
+      <div className="mt-2 inline-flex overflow-hidden rounded-md border border-line">
+        {(['A', 'B', 'C'] as const).map((c) => (
+          <button key={c} onClick={() => setClasse(c)} className={`px-3 py-1 text-[12px] font-semibold transition ${classe === c ? 'text-white' : 'bg-white text-muted hover:bg-paper'}`} style={classe === c ? { background: corClasse(c) } : undefined}>Curva {c}</button>
+        ))}
+      </div>
+      <p className="mt-2 text-[12px] text-muted">
+        Classe <b style={{ color: corClasse(classe) }}>{classe}</b>: <b className="text-ink">{fmt0(resumo.n)}</b> produto{resumo.n === 1 ? '' : 's'} · <b className="text-ink">{reais(resumo.bruta)}</b> · {abc.totalBruta > 0 ? pctFixo(resumo.share) : '—'} do faturamento.
+      </p>
+      <div className="mt-3 min-h-0 flex-1 overflow-auto rounded-lg border border-line">
+        <table className="w-full text-left text-[12.5px]">
+          <thead className="sticky top-0 bg-paper text-[11px] uppercase tracking-wide text-muted">
+            <tr>
+              <th className="px-3 py-2 font-semibold">Produto</th>
+              <th className="px-3 py-2 text-right font-semibold">Faturamento</th>
+              <th className="px-3 py-2 text-right font-semibold">% individual</th>
+              <th className="px-3 py-2 text-right font-semibold">% acumulado</th>
+            </tr>
+          </thead>
+          <tbody className="tabular-nums">
+            {itens.map((p, i) => (
+              <tr key={i} className="border-t border-line/60 hover:bg-paper/50">
+                <td className="px-3 py-1.5 max-w-[340px] truncate text-ink" title={`${p.codigo ? p.codigo + ' · ' : ''}${p.nome}`}>{p.codigo && <span className="mr-1 text-muted">{p.codigo}</span>}{p.nome}</td>
+                <td className="px-3 py-1.5 text-right font-semibold text-ink">{reais(p.bruta)}</td>
+                <td className="px-3 py-1.5 text-right text-muted">{pctFixo(p.share)}</td>
+                <td className="px-3 py-1.5 text-right text-muted">{pctFixo(p.cumShare)}</td>
+              </tr>
+            ))}
+            {itens.length === 0 && <tr><td colSpan={4} className="px-3 py-8 text-center text-muted">Nenhum produto nesta classe.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </Overlay>
   )
 }
 
