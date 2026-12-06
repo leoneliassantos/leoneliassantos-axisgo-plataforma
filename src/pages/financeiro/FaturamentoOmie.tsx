@@ -3,7 +3,7 @@ import { supabase, fetchAllRows } from '../../lib/supabase'
 import { useAuth } from '../../auth/AuthContext'
 import { GuiaUpload } from '../../components/GuiaUpload'
 import { GUIA_FATURAMENTO_OMIE } from '../../components/guiasUpload'
-import { FiltrosToggle } from '../../components/FiltrosToggle'
+import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
 
 /* ==================================================================== *
  *  FATURAMENTO por Produto — Kanudos (fonte Omie)
@@ -238,7 +238,7 @@ function FaturamentoView() {
 
   const [de, setDe] = useState('')
   const [ate, setAte] = useState('')
-  const [filtrosAbertos, setFiltrosAbertos] = useState(true)
+  const [painelAberto, setPainelAberto] = useState(false)
   const [modal, setModal] = useState<null | 'meses' | 'abc'>(null)
 
   useEffect(() => {
@@ -409,32 +409,16 @@ function FaturamentoView() {
 
   if (loading) return <div className="grid place-items-center py-24 text-sm text-muted">Carregando faturamento…</div>
 
+  const anoRef = anoVigente()
+  const filtrosAtivos = ((de && de !== `${anoRef}-01-01`) || (ate && ate !== `${anoRef}-12-31`)) ? 1 : 0
+
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Toolbar slim: só título + Opções (libera altura para os gráficos). */}
+      <div className="flex flex-none items-center gap-2">
         <span className="text-sm font-semibold text-ink">Faturamento</span>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {filtrosAbertos && isAdmin && (
-            <>
-              <button onClick={() => fileRef.current?.click()} disabled={busy} className="rounded-lg bg-ink px-3 py-2 text-[12px] font-bold text-white shadow-brand transition hover:brightness-125 disabled:opacity-50" title="Enviar o Excel do Omie “Faturamento por Produto” (Autorizado). Substitui toda a base.">
-                {busy ? 'Processando…' : 'Atualizar Faturamento'}
-              </button>
-              <GuiaUpload compact {...GUIA_FATURAMENTO_OMIE} />
-            </>
-          )}
-          <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleUpload(f); e.target.value = '' }} />
-          {!vazio && <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />}
-        </div>
+        <div className="ml-auto"><BotaoOpcoes onClick={() => setPainelAberto(true)} ativos={filtrosAtivos} /></div>
       </div>
-
-      {!vazio && filtrosAbertos && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Período (emissão)</span>
-          <DateIn value={de} onChange={setDe} />
-          <span className="text-muted">até</span>
-          <DateIn value={ate} onChange={setAte} />
-        </div>
-      )}
 
       {erro && <Alerta tipo="erro" texto={erro} onClose={() => setErro(null)} />}
       {aviso && <Alerta tipo="ok" texto={aviso} onClose={() => setAviso(null)} />}
@@ -444,7 +428,7 @@ function FaturamentoView() {
           <p className="font-serif text-lg text-ink">O faturamento ainda não foi carregado.</p>
           <p className="max-w-md text-sm text-muted">
             {isAdmin
-              ? 'Exporte no Omie o relatório “Faturamento por Produto” (Autorizado) em Excel e clique em “Atualizar Faturamento”.'
+              ? 'Exporte no Omie o relatório “Faturamento por Produto” (Autorizado) em Excel e suba em Opções → Atualizar base.'
               : 'Assim que um administrador enviar a base do Omie, o faturamento aparecerá aqui.'}
           </p>
         </div>
@@ -478,6 +462,34 @@ function FaturamentoView() {
 
       {modal === 'meses' && <ModalListaMeses meses={porMes} totalBruta={tot.bruta} onClose={() => setModal(null)} />}
       {modal === 'abc' && <ModalListaABC abc={abc} onClose={() => setModal(null)} />}
+
+      {/* Painel "Opções" (slide-over): filtros + atualizar base + guia. Fecha só pelo X. */}
+      <PainelOpcoes aberto={painelAberto} onClose={() => setPainelAberto(false)}>
+        <SecaoPainel titulo="Filtros">
+          <div>
+            <p className="mb-1.5 text-[12px] font-medium text-muted">Período (emissão)</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <DateIn value={de} onChange={setDe} />
+              <span className="text-muted">até</span>
+              <DateIn value={ate} onChange={setAte} />
+            </div>
+          </div>
+        </SecaoPainel>
+        {isAdmin && (
+          <SecaoPainel titulo="Atualizar base">
+            <button onClick={() => fileRef.current?.click()} disabled={busy} className="rounded-lg bg-ink px-3 py-2 text-[12px] font-bold text-white shadow-brand transition hover:brightness-125 disabled:opacity-50" title="Enviar o Excel do Omie “Faturamento por Produto” (Autorizado). Substitui toda a base.">
+              {busy ? 'Processando…' : 'Atualizar Faturamento'}
+            </button>
+            <p className="text-[11px] text-muted">Excel do Omie “Faturamento por Produto” (situação Autorizado). Substitui toda a base.</p>
+          </SecaoPainel>
+        )}
+        {isAdmin && (
+          <SecaoPainel titulo="Guia">
+            <GuiaUpload compact {...GUIA_FATURAMENTO_OMIE} />
+          </SecaoPainel>
+        )}
+      </PainelOpcoes>
+      <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleUpload(f); e.target.value = '' }} />
     </div>
   )
 }
@@ -499,7 +511,8 @@ function Cascata({ tot }: { tot: { bruta: number; icms: number; pis: number; cof
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-line bg-surface p-3 shadow-card">
       <div className="mb-1 flex flex-none items-center gap-1"><h3 className="text-[12px] font-bold text-ink">DRE — Receita Bruta → Líquida</h3><Info tip="Da Receita Bruta (Total da NF) descontam-se os tributos sobre a venda até a Receita Líquida. O % de cada imposto é sobre a Receita Bruta. Os impostos aproximados (IBPT) não entram." /></div>
-      <table className="w-full flex-none text-[12px]">
+      <div className="min-h-0 flex-1 overflow-auto">
+      <table className="w-full text-[12px]">
         <tbody>
           {linhas.map((l, i) => (
             <tr key={i} className="border-b border-line/60" style={{ background: l.forte ? '#eef1f6' : undefined }}>
@@ -517,15 +530,16 @@ function Cascata({ tot }: { tot: { bruta: number; icms: number; pis: number; cof
           </tr>
         </tbody>
       </table>
+      </div>
     </div>
   )
 }
 
 function TileC({ titulo, tip, className, action, children }: { titulo: string; tip: string; className?: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <div className={`flex h-full min-h-[180px] flex-col rounded-xl border border-line bg-surface p-3 shadow-card ${className ?? ''}`}>
+    <div className={`flex h-full min-h-[160px] flex-col overflow-hidden rounded-xl border border-line bg-surface p-3 shadow-card ${className ?? ''}`}>
       <div className="mb-1 flex flex-none items-center gap-1"><h3 className="text-[12px] font-bold text-ink">{titulo}</h3><Info tip={tip} />{action && <div className="ml-auto">{action}</div>}</div>
-      <div className="relative min-h-0 flex-1">{children}</div>
+      <div className="relative min-h-0 flex-1 overflow-auto">{children}</div>
     </div>
   )
 }
