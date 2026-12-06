@@ -4,7 +4,6 @@ import { useAuth } from '../../auth/AuthContext'
 import { GuiaUpload } from '../../components/GuiaUpload'
 import { GUIA_FATURAMENTO_OMIE } from '../../components/guiasUpload'
 import { FiltrosToggle } from '../../components/FiltrosToggle'
-import { resolveColor } from '../../lib/chartPalette'
 
 /* ==================================================================== *
  *  FATURAMENTO por Produto — Kanudos (fonte Omie)
@@ -16,11 +15,13 @@ import { resolveColor } from '../../lib/chartPalette'
  * ==================================================================== */
 
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez']
-const COR_BRUTA = resolveColor('VITE_CHART_POSITIVO', 'rgb(var(--brand))')
-const COR_LIQ = '#15803d'
-const COR_IMP = '#b91c1c'
+// Paleta moderna coesa (só os dados/gráficos ganham cor; o chrome segue mono).
+const COR_BRUTA = '#6366F1'   // indigo — faturamento / primário
+const COR_IMP = '#F43F5E'     // rosé — impostos / deduções (negativo)
+const COR_LIQ = '#10B981'     // esmeralda — receita líquida / positivo
+const COR_ACUM = '#8B5CF6'    // violeta — linha de % acumulado (Pareto)
 // Classes da curva ABC
-const COR_A = '#1d4ed8', COR_B = '#e7a13a', COR_C = '#cbd5e1'
+const COR_A = '#6366F1', COR_B = '#F59E0B', COR_C = '#94A3B8'
 const corClasse = (c: 'A' | 'B' | 'C') => (c === 'A' ? COR_A : c === 'B' ? COR_B : COR_C)
 
 /* ------------------------------- utils ------------------------------- */
@@ -370,7 +371,11 @@ function FaturamentoView() {
   const calcAltura = useCallback(() => {
     const el = wrapRef.current; if (!el) return
     const top = el.getBoundingClientRect().top
-    setAltura(Math.max(340, Math.min(window.innerHeight - top - 14, window.innerHeight)))
+    // Mede o container de scroll real (<main>) e desconta o padding inferior (pb-10)
+    // + a tarja de rodapé; usar window.innerHeight superestimava e gerava scrollbar.
+    const main = el.closest('main')
+    const bottom = main ? main.getBoundingClientRect().bottom : window.innerHeight
+    setAltura(Math.max(320, bottom - top - 48))
   }, [])
   useLayoutEffect(() => { calcAltura() })
   useEffect(() => { window.addEventListener('resize', calcAltura); return () => window.removeEventListener('resize', calcAltura) }, [calcAltura])
@@ -617,7 +622,7 @@ type ABCResumo = { classe: 'A' | 'B' | 'C'; n: number; bruta: number; share: num
 
 function CurvaABC({ abc, onLista }: { abc: { itens: ABCItem[]; resumo: ABCResumo[]; totalBruta: number }; onLista: () => void }) {
   return (
-    <div className="flex h-full min-h-0 flex-col rounded-xl border border-line bg-surface shadow-card">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-card">
       <div className="flex flex-none items-center gap-2 border-b border-line px-4 py-2">
         <h3 className="text-[12px] font-bold text-ink">Curva ABC — produtos por faturamento</h3>
         <Info tip="Pareto por faturamento em R$ (a base do Omie não traz quantidade). Classe A = produtos que somam até 80% do faturamento; B = 80–95%; C = 95–100%. A linha é o % acumulado." />
@@ -626,11 +631,11 @@ function CurvaABC({ abc, onLista }: { abc: { itens: ABCItem[]; resumo: ABCResumo
           <span className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: COR_A }} />A</span>
           <span className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: COR_B }} />B</span>
           <span className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: COR_C }} />C</span>
-          <span className="inline-flex items-center gap-1" style={{ color: COR_BRUTA }}>— % acumul.</span>
+          <span className="inline-flex items-center gap-1" style={{ color: COR_ACUM }}>— % acumul.</span>
         </div>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row">
-        <div className="relative min-h-[180px] flex-1"><ParetoChart itens={abc.itens} /></div>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-3 lg:flex-row">
+        <div className="relative min-h-0 flex-1"><ParetoChart itens={abc.itens} /></div>
         <ResumoABC resumo={abc.resumo} totalProdutos={abc.itens.length} />
       </div>
     </div>
@@ -640,9 +645,9 @@ function CurvaABC({ abc, onLista }: { abc: { itens: ABCItem[]; resumo: ABCResumo
 function ResumoABC({ resumo, totalProdutos }: { resumo: ABCResumo[]; totalProdutos: number }) {
   const a = resumo.find((r) => r.classe === 'A')
   return (
-    <div className="flex w-full flex-none flex-col gap-2 overflow-y-auto lg:w-56">
+    <div className="flex w-full min-h-0 flex-none flex-col gap-1.5 overflow-y-auto lg:w-48">
       {resumo.map((r) => (
-        <div key={r.classe} className="flex items-center gap-2 rounded-lg border border-line px-2.5 py-1.5">
+        <div key={r.classe} className="flex items-center gap-2 rounded-lg border border-line px-2 py-1">
           <span className="grid h-7 w-7 flex-none place-items-center rounded-md text-[13px] font-bold" style={{ background: corClasse(r.classe), color: r.classe === 'C' ? '#334155' : '#fff' }}>{r.classe}</span>
           <div className="min-w-0 flex-1">
             <div className="text-[12.5px] font-bold tabular-nums text-ink">{reais(r.bruta)}</div>
@@ -713,8 +718,8 @@ function ParetoChart({ itens }: { itens: ABCItem[] }) {
           )
         })}
         {/* linha de % acumulado */}
-        <polyline points={linePts} fill="none" stroke={COR_BRUTA} strokeWidth={1.8} strokeLinejoin="round" />
-        {itens.map((it, i) => <circle key={`c${i}`} cx={xc(i)} cy={yPct(it.cumShare)} r={1.6} fill={COR_BRUTA} />)}
+        <polyline points={linePts} fill="none" stroke={COR_ACUM} strokeWidth={1.8} strokeLinejoin="round" />
+        {itens.map((it, i) => <circle key={`c${i}`} cx={xc(i)} cy={yPct(it.cumShare)} r={1.6} fill={COR_ACUM} />)}
         {/* rótulos esparsos no eixo X (código do produto) */}
         {itens.map((it, i) => (i % labelEvery === 0 || i === n - 1)
           ? <text key={`x${i}`} x={xc(i)} y={H - 6} textAnchor="middle" fontSize={7.5} fill="#888">{it.codigo || (i + 1)}</text>
