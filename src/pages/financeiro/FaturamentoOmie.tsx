@@ -4,7 +4,7 @@ import { useAuth } from '../../auth/AuthContext'
 import { GuiaUpload } from '../../components/GuiaUpload'
 import { GUIA_FATURAMENTO_OMIE } from '../../components/guiasUpload'
 import { FiltrosToggle } from '../../components/FiltrosToggle'
-import { resolveColor, resolvePalette } from '../../lib/chartPalette'
+import { resolveColor } from '../../lib/chartPalette'
 
 /* ==================================================================== *
  *  FATURAMENTO por Produto — Kanudos (fonte Omie)
@@ -19,13 +19,15 @@ const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'O
 const COR_BRUTA = resolveColor('VITE_CHART_POSITIVO', 'rgb(var(--brand))')
 const COR_LIQ = '#15803d'
 const COR_IMP = '#b91c1c'
+// Classes da curva ABC
+const COR_A = '#1d4ed8', COR_B = '#e7a13a', COR_C = '#cbd5e1'
+const corClasse = (c: 'A' | 'B' | 'C') => (c === 'A' ? COR_A : c === 'B' ? COR_B : COR_C)
 
 /* ------------------------------- utils ------------------------------- */
 const pad2 = (n: number) => `${n < 10 ? '0' : ''}${n}`
 function fmt2(v: number): string { return v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }
 function fmt0(v: number): string { return Math.round(v).toLocaleString('pt-BR', { maximumFractionDigits: 0 }) }
 function reais(v: number): string { return `R$ ${fmt2(v)}` }
-function pct(v: number): string { return `${(v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%` }
 // percentual com 1 casa SEMPRE (ex.: "6,1%")
 function pctFixo(v: number): string { return `${(v * 100).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%` }
 function fmtCompacto(v: number): string {
@@ -181,12 +183,13 @@ function payloadDe(r: FatRow) {
 const deducoesDe = (r: FatRow) => r.icms + r.pis + r.cofins + r.ipi + r.icmsSt
 
 /* ============================ componentes base ============================ */
+// Card compacto (faixa de KPIs tem que caber na viewport junto com o resto).
 function Kpi({ lbl, valor, foot, tip, cor }: { lbl: string; valor: string; foot?: string; tip: string; cor?: string }) {
   return (
-    <div className="rounded-xl border border-line bg-surface p-3.5 shadow-card">
-      <div className="flex items-center gap-1"><span className="text-[11px] font-semibold uppercase tracking-wide text-muted">{lbl}</span><Info tip={tip} /></div>
-      <div className="mt-1 text-[20px] font-bold tabular-nums" style={{ color: cor ?? '#1b1815' }}>{valor}</div>
-      {foot && <div className="mt-0.5 text-[11px] text-muted">{foot}</div>}
+    <div className="rounded-lg border border-line bg-surface px-2.5 py-2 shadow-card">
+      <div className="flex items-center gap-0.5"><span className="truncate text-[9.5px] font-semibold uppercase tracking-wide text-muted" title={lbl}>{lbl}</span><Info tip={tip} /></div>
+      <div className="mt-0.5 text-[15px] font-bold leading-tight tabular-nums" style={{ color: cor ?? '#1b1815' }}>{valor}</div>
+      {foot && <div className="text-[10px] leading-tight text-muted">{foot}</div>}
     </div>
   )
 }
@@ -286,17 +289,17 @@ function FaturamentoView() {
   const filtradas = useMemo(() => rows.filter((r) => periodoOk(r.dataEmissao)), [rows, periodoOk])
 
   const tot = useMemo(() => {
-    let bruta = 0, merc = 0, icms = 0, pis = 0, cofins = 0, ipi = 0, icmsSt = 0
+    let bruta = 0, merc = 0, icms = 0, pis = 0, cofins = 0, ipi = 0, icmsSt = 0, desconto = 0
     for (const r of filtradas) {
-      bruta += r.totalNf; merc += r.totalMercadoria
+      bruta += r.totalNf; merc += r.totalMercadoria; desconto += r.desconto
       icms += r.icms; pis += r.pis; cofins += r.cofins; ipi += r.ipi; icmsSt += r.icmsSt
     }
     const deducoes = icms + pis + cofins + ipi + icmsSt
     const produtos = new Set(filtradas.map((r) => r.produtoCodigo || r.produtoNome)).size
-    return { bruta, merc, icms, pis, cofins, ipi, icmsSt, deducoes, liquida: bruta - deducoes, produtos }
+    return { bruta, merc, icms, pis, cofins, ipi, icmsSt, desconto, deducoes, liquida: bruta - deducoes, produtos }
   }, [filtradas])
 
-  // Ranking por FATURAMENTO (R$) — a base não tem quantidade.
+  // Produtos agregados por FATURAMENTO (R$), desc — a base não tem quantidade.
   const ranking = useMemo(() => {
     const m = new Map<string, { codigo: string; nome: string; bruta: number; liquida: number }>()
     for (const r of filtradas) {
@@ -306,6 +309,33 @@ function FaturamentoView() {
     }
     return Array.from(m.values()).sort((a, b) => b.bruta - a.bruta)
   }, [filtradas])
+
+  // Curva ABC (Pareto) por faturamento. Classes: A até 80% acumulado, B 80–95%, C 95–100%.
+  // Convenção: o produto é classificado pelo acumulado ANTES dele — assim o item que
+  // cruza 80% ainda entra em A (o conjunto A atinge ≥80%).
+  const abc = useMemo(() => {
+    const totalBruta = ranking.reduce((s, p) => s + p.bruta, 0)
+    let cum = 0
+    const itens = ranking.map((p) => {
+      const prevShare = totalBruta > 0 ? cum / totalBruta : 0
+      cum += p.bruta
+      const classe: 'A' | 'B' | 'C' = prevShare < 0.80 ? 'A' : prevShare < 0.95 ? 'B' : 'C'
+      return {
+        ...p,
+        share: totalBruta > 0 ? p.bruta / totalBruta : 0,
+        cumShare: totalBruta > 0 ? cum / totalBruta : 0,
+        classe,
+      }
+    })
+    const resumo = (['A', 'B', 'C'] as const).map((c) => {
+      const g = itens.filter((i) => i.classe === c)
+      const bruta = g.reduce((s, i) => s + i.bruta, 0)
+      return { classe: c, n: g.length, bruta, share: totalBruta > 0 ? bruta / totalBruta : 0 }
+    })
+    return { itens, resumo, totalBruta }
+  }, [ranking])
+
+  // Melhor mês (maior faturamento) — calculado após porMes abaixo.
 
   // Faturamento por mês (pela data de emissão).
   const porMes = useMemo(() => {
@@ -318,6 +348,17 @@ function FaturamentoView() {
     return Array.from(m.entries()).sort(([a], [b]) => a.localeCompare(b))
       .map(([k, v]) => { const [y, mo] = k.split('-').map(Number); return { label: `${MESES[mo - 1]}/${String(y).slice(2)}`, valor: v } })
   }, [filtradas])
+
+  // KPIs derivados (todos com guard contra divisão por zero).
+  const kpi = useMemo(() => {
+    const cargaTrib = tot.bruta > 0 ? tot.deducoes / tot.bruta : 0
+    const margemLiq = tot.bruta > 0 ? tot.liquida / tot.bruta : 0
+    const classeA = abc.resumo.find((r) => r.classe === 'A') ?? { n: 0, share: 0 }
+    const descontoPct = tot.merc > 0 ? tot.desconto / tot.merc : 0
+    const ticketMedio = tot.produtos > 0 ? tot.bruta / tot.produtos : 0
+    const melhorMes = porMes.reduce<{ label: string; valor: number } | null>((best, p) => (!best || p.valor > best.valor ? p : best), null)
+    return { cargaTrib, margemLiq, classeAN: classeA.n, classeAShare: classeA.share, descontoPct, ticketMedio, melhorMes }
+  }, [tot, abc, porMes])
 
   // Layout "Power BI": ocupa a altura da viewport (sem rolagem de página). Mede o topo
   // do painel e fixa a altura = janela − topo. Recalcula a cada render (acompanha o
@@ -402,22 +443,25 @@ function FaturamentoView() {
         </div>
       ) : (
         <div ref={wrapRef} style={{ height: altura, overflow: 'hidden' }} className="flex flex-col gap-3">
-          <div className="grid flex-none gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid flex-none gap-2 grid-cols-2 sm:grid-cols-4 lg:grid-cols-8">
             <Kpi lbl="Faturamento" valor={reais(tot.bruta)} cor={COR_BRUTA} tip="Receita Bruta = soma do Total da Nota Fiscal no período (emissão)." />
             <Kpi lbl="Impostos" valor={reais(tot.deducoes)} cor={COR_IMP} tip="Deduções sobre a venda: ICMS + PIS + COFINS + IPI + ICMS ST." />
             <Kpi lbl="Receita Líquida" valor={reais(tot.liquida)} cor={COR_LIQ} tip="Receita Bruta − (ICMS + PIS + COFINS + IPI + ICMS ST)." />
-            <Kpi lbl="Produtos" valor={fmt0(tot.produtos)} tip="Nº de produtos distintos faturados no período." />
-            <Kpi lbl="Total de Mercadorias" valor={reais(tot.merc)} tip="Valor dos produtos (sem ST, frete, seguro e despesas acessórias). KPI secundário." />
+            <Kpi lbl="Margem Líquida" valor={tot.bruta > 0 ? pctFixo(kpi.margemLiq) : '—'} cor={COR_LIQ} tip="Receita Líquida ÷ Faturamento (Total NF)." />
+            <Kpi lbl="Carga Tributária" valor={tot.bruta > 0 ? pctFixo(kpi.cargaTrib) : '—'} cor={COR_IMP} tip="Impostos (ICMS+PIS+COFINS+IPI+ICMS ST) ÷ Faturamento." />
+            <Kpi lbl="Concentração A" valor={abc.totalBruta > 0 ? pctFixo(kpi.classeAShare) : '—'} foot={`${fmt0(kpi.classeAN)} produto${kpi.classeAN === 1 ? '' : 's'}`} tip="Quanto do faturamento vem dos produtos classe A (curva ABC) — e quantos produtos são. Quanto maior, mais concentrado." />
+            <Kpi lbl="Desconto" valor={reais(tot.desconto)} foot={tot.merc > 0 ? `${pctFixo(kpi.descontoPct)} das mercad.` : undefined} cor={COR_IMP} tip="Desconto concedido (Σ) e % sobre o Total de Mercadorias." />
+            <Kpi lbl="Produtos" valor={fmt0(tot.produtos)} foot={kpi.melhorMes ? `melhor: ${kpi.melhorMes.label}` : undefined} tip="Nº de produtos distintos faturados no período (rodapé: mês de maior faturamento)." />
           </div>
 
-          {/* Área que preenche o resto da tela: linha 1 (cascata + barras, auto) e
-              linha 2 (ranking, ocupa o resto e ROLA internamente). */}
-          <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-3 lg:grid-cols-2">
+          {/* Resto da tela: linha 1 (DRE/cascata + faturamento no tempo) e linha 2
+              (Curva ABC + resumo A/B/C) ocupando o restante; corpos rolam por dentro. */}
+          <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,0.9fr)_minmax(0,1.1fr)] gap-3 lg:grid-cols-3">
             <div className="min-h-0 lg:col-span-1"><Cascata tot={tot} /></div>
-            <TileC titulo="Faturamento no tempo" tip="Faturamento (Total da Nota Fiscal) por mês de emissão, dentro do período.">
+            <TileC className="lg:col-span-2" titulo="Faturamento no tempo" tip="Faturamento (Total da Nota Fiscal) por mês de emissão, dentro do período.">
               <BarrasMes serie={porMes} />
             </TileC>
-            <div className="min-h-0 lg:col-span-2 lg:h-full"><RankingProdutos itens={ranking} totalBruta={tot.bruta} /></div>
+            <div className="min-h-0 lg:col-span-3"><CurvaABC abc={abc} /></div>
           </div>
         </div>
       )}
@@ -466,9 +510,9 @@ function Cascata({ tot }: { tot: { bruta: number; icms: number; pis: number; cof
   )
 }
 
-function TileC({ titulo, tip, children }: { titulo: string; tip: string; children: ReactNode }) {
+function TileC({ titulo, tip, className, children }: { titulo: string; tip: string; className?: string; children: ReactNode }) {
   return (
-    <div className="flex h-full min-h-[220px] flex-col rounded-xl border border-line bg-surface p-3 shadow-card">
+    <div className={`flex h-full min-h-[200px] flex-col rounded-xl border border-line bg-surface p-3 shadow-card ${className ?? ''}`}>
       <div className="mb-1 flex flex-none items-center gap-1"><h3 className="text-[12px] font-bold text-ink">{titulo}</h3><Info tip={tip} /></div>
       <div className="relative min-h-0 flex-1">{children}</div>
     </div>
@@ -514,54 +558,108 @@ function BarrasMes({ serie }: { serie: { label: string; valor: number }[] }) {
   )
 }
 
-/* ============================ ranking de produtos ============================ */
-const PAL = resolvePalette(['#5a6be0', '#16b8a6', '#e5484d', '#e7a13a', '#7a6cf0', '#22a7c4', '#d65b98', '#64748b'])
-function RankingProdutos({ itens, totalBruta }: { itens: { codigo: string; nome: string; bruta: number; liquida: number }[]; totalBruta: number }) {
-  const TOP = 12
-  const top = itens.slice(0, TOP)
-  const resto = itens.slice(TOP)
-  const outros = resto.reduce((a, p) => ({ bruta: a.bruta + p.bruta, liquida: a.liquida + p.liquida }), { bruta: 0, liquida: 0 })
-  const linhas = outros.bruta > 0.005
-    ? [...top, { codigo: '', nome: `Outros (${resto.length})`, bruta: outros.bruta, liquida: outros.liquida }]
-    : top
-  const max = Math.max(1, ...linhas.map((p) => p.bruta))
+/* ============================ Curva ABC (Pareto) ============================ */
+type ABCItem = { codigo: string; nome: string; bruta: number; liquida: number; share: number; cumShare: number; classe: 'A' | 'B' | 'C' }
+type ABCResumo = { classe: 'A' | 'B' | 'C'; n: number; bruta: number; share: number }
+
+function CurvaABC({ abc }: { abc: { itens: ABCItem[]; resumo: ABCResumo[]; totalBruta: number } }) {
   return (
     <div className="flex h-full min-h-0 flex-col rounded-xl border border-line bg-surface shadow-card">
-      <div className="flex flex-none items-center gap-1 border-b border-line px-4 py-2">
-        <h3 className="text-[12px] font-bold text-ink">Produtos que mais faturam</h3>
-        <Info tip="Ranking por FATURAMENTO em R$ (Total da NF). A base do Omie não traz quantidade, então o ranking é por valor, não por unidades vendidas." />
+      <div className="flex flex-none items-center gap-2 border-b border-line px-4 py-2">
+        <h3 className="text-[12px] font-bold text-ink">Curva ABC — produtos por faturamento</h3>
+        <Info tip="Pareto por faturamento em R$ (a base do Omie não traz quantidade). Classe A = produtos que somam até 80% do faturamento; B = 80–95%; C = 95–100%. A linha é o % acumulado." />
+        <div className="ml-auto flex items-center gap-2.5 text-[10px] text-muted">
+          <span className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: COR_A }} />A</span>
+          <span className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: COR_B }} />B</span>
+          <span className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: COR_C }} />C</span>
+          <span className="inline-flex items-center gap-1" style={{ color: COR_BRUTA }}>— % acumul.</span>
+        </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full text-left text-[12.5px]">
-          <thead>
-            <tr className="sticky top-0 z-10 border-b border-line bg-surface text-[11px] uppercase tracking-wide text-muted">
-              <th className="px-4 py-2 font-semibold">Produto</th>
-              <th className="px-4 py-2 font-semibold" style={{ minWidth: 180 }}>Participação</th>
-              <th className="px-4 py-2 text-right font-semibold">Faturamento</th>
-              <th className="px-4 py-2 text-right font-semibold">% do total</th>
-              <th className="px-4 py-2 text-right font-semibold">Receita Líquida</th>
-            </tr>
-          </thead>
-          <tbody className="tabular-nums">
-            {linhas.map((p, i) => (
-              <tr key={i} className="border-b border-line/60 last:border-0 hover:bg-paper/50">
-                <td className="px-4 py-1.5 max-w-[320px] truncate text-ink" title={`${p.codigo ? p.codigo + ' · ' : ''}${p.nome}`}>
-                  {p.codigo && <span className="mr-1 text-muted">{p.codigo}</span>}{p.nome}
-                </td>
-                <td className="px-4 py-1.5">
-                  <div className="h-3 w-full rounded bg-paper">
-                    <div className="h-3 rounded" style={{ width: `${Math.max(2, (p.bruta / max) * 100)}%`, background: PAL[i % PAL.length] }} />
-                  </div>
-                </td>
-                <td className="px-4 py-1.5 text-right font-semibold text-ink">{reais(p.bruta)}</td>
-                <td className="px-4 py-1.5 text-right text-muted">{totalBruta > 0 ? pct(p.bruta / totalBruta) : '—'}</td>
-                <td className="px-4 py-1.5 text-right" style={{ color: COR_LIQ }}>{reais(p.liquida)}</td>
-              </tr>
-            ))}
-            {linhas.length === 0 && <tr><td colSpan={5} className="px-4 py-8 text-center text-muted">Sem produtos no período.</td></tr>}
-          </tbody>
-        </table>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row">
+        <div className="relative min-h-[180px] flex-1"><ParetoChart itens={abc.itens} /></div>
+        <ResumoABC resumo={abc.resumo} totalProdutos={abc.itens.length} />
       </div>
+    </div>
+  )
+}
+
+function ResumoABC({ resumo, totalProdutos }: { resumo: ABCResumo[]; totalProdutos: number }) {
+  const a = resumo.find((r) => r.classe === 'A')
+  return (
+    <div className="flex w-full flex-none flex-col gap-2 overflow-y-auto lg:w-56">
+      {resumo.map((r) => (
+        <div key={r.classe} className="flex items-center gap-2 rounded-lg border border-line px-2.5 py-1.5">
+          <span className="grid h-7 w-7 flex-none place-items-center rounded-md text-[13px] font-bold" style={{ background: corClasse(r.classe), color: r.classe === 'C' ? '#334155' : '#fff' }}>{r.classe}</span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[12.5px] font-bold tabular-nums text-ink">{reais(r.bruta)}</div>
+            <div className="text-[10px] text-muted">{fmt0(r.n)} produto{r.n === 1 ? '' : 's'} · {pctFixo(r.share)} do fat.</div>
+          </div>
+        </div>
+      ))}
+      {a && (
+        <p className="text-[10.5px] leading-snug text-muted">
+          <b className="text-ink">{fmt0(a.n)}</b> produto{a.n === 1 ? '' : 's'} ({totalProdutos > 0 ? pctFixo(a.n / totalProdutos) : '—'} do catálogo) ≈ <b className="text-ink">80%</b> do faturamento.
+        </p>
+      )}
+    </div>
+  )
+}
+
+function ParetoChart({ itens }: { itens: ABCItem[] }) {
+  const { ref, dim } = useMedido()
+  const { w: W, h: H } = dim
+  const PADL = 46, PADR = 34, PADT = 10, PADB = 20
+  const n = itens.length
+  if (!n) return <p className="grid h-full place-items-center text-sm text-muted">Sem produtos no período.</p>
+  const maxBar = Math.max(1, ...itens.map((i) => i.bruta))
+  const bw = (W - PADL - PADR) / n
+  const yBar = (v: number) => PADT + (1 - v / maxBar) * (H - PADT - PADB)
+  const yPct = (p: number) => PADT + (1 - p) * (H - PADT - PADB)
+  const xc = (i: number) => PADL + i * bw + bw / 2
+  const linePts = itens.map((it, i) => `${xc(i)},${yPct(it.cumShare)}`).join(' ')
+  const ticks = 4
+  const labelEvery = Math.max(1, Math.ceil(n / 8))
+  return (
+    <div ref={ref} className="h-full w-full">
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: 'block' }}>
+        {/* grade + eixo R$ (esq) */}
+        {Array.from({ length: ticks + 1 }, (_, i) => {
+          const v = (maxBar * i) / ticks
+          return (
+            <g key={`g${i}`}>
+              <line x1={PADL} x2={W - PADR} y1={yBar(v)} y2={yBar(v)} stroke="#ececec" strokeWidth={1} />
+              <text x={PADL - 5} y={yBar(v) + 3} textAnchor="end" fontSize={9} fill="#999">{fmtCompacto(v)}</text>
+            </g>
+          )
+        })}
+        {/* eixo % (dir) */}
+        {[0, 0.5, 1].map((p) => <text key={`p${p}`} x={W - PADR + 4} y={yPct(p) + 3} textAnchor="start" fontSize={9} fill="#999">{Math.round(p * 100)}%</text>)}
+        {/* linhas de referência 80% e 95% */}
+        {([[0.8, '#16a34a'], [0.95, '#b7791f']] as [number, string][]).map(([p, c]) => (
+          <g key={`r${p}`}>
+            <line x1={PADL} x2={W - PADR} y1={yPct(p)} y2={yPct(p)} stroke={c} strokeWidth={1} strokeDasharray="4 3" />
+            <text x={PADL + 2} y={yPct(p) - 2} fontSize={8.5} fill={c}>{Math.round(p * 100)}%</text>
+          </g>
+        ))}
+        {/* barras por classe */}
+        {itens.map((it, i) => {
+          const x = PADL + i * bw + bw * 0.12
+          const w = Math.max(1, bw * 0.76)
+          const top = yBar(it.bruta)
+          return (
+            <rect key={`b${i}`} x={x} y={top} width={w} height={Math.max(0, H - PADB - top)} fill={corClasse(it.classe)}>
+              <title>{`${it.codigo ? it.codigo + ' · ' : ''}${it.nome}\nFaturamento: ${reais(it.bruta)}\nIndividual: ${pctFixo(it.share)}\nAcumulado: ${pctFixo(it.cumShare)}\nClasse ${it.classe}`}</title>
+            </rect>
+          )
+        })}
+        {/* linha de % acumulado */}
+        <polyline points={linePts} fill="none" stroke={COR_BRUTA} strokeWidth={1.8} strokeLinejoin="round" />
+        {itens.map((it, i) => <circle key={`c${i}`} cx={xc(i)} cy={yPct(it.cumShare)} r={1.6} fill={COR_BRUTA} />)}
+        {/* rótulos esparsos no eixo X (código do produto) */}
+        {itens.map((it, i) => (i % labelEvery === 0 || i === n - 1)
+          ? <text key={`x${i}`} x={xc(i)} y={H - 6} textAnchor="middle" fontSize={7.5} fill="#888">{it.codigo || (i + 1)}</text>
+          : null)}
+      </svg>
     </div>
   )
 }
