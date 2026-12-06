@@ -26,7 +26,9 @@ export interface LinhaFechamento {
   dataPedido: string
   status: StatusFechamento
   ignorada: boolean        // true = tirado da Cobrança (limpeza de legados)
-  valorCobrado: number | null
+  valorCobrado: number | null      // total cobrado pelo fornecedor (= qtdCobrada × valorUnitCobrado)
+  qtdCobrada: number | null        // qtd que o fornecedor pôs no relatório (conferência)
+  valorUnitCobrado: number | null  // valor unitário que o fornecedor pôs no relatório
   conciliadoPor: string
   conciliadoEm: string
   fechadoPor: string
@@ -44,7 +46,7 @@ export interface AdapterCobranca {
   exportSheet: string
   exportPrefixoArquivo: string
   montarLinhas: (pedidos: Pedido[], cadastros: Cadastros) => LinhaFechamento[]
-  salvarValorCobrado: (linha: LinhaFechamento, valor: number | null) => Promise<void>
+  salvarCobranca: (linha: LinhaFechamento, c: { qtd: number | null; unit: number | null; total: number | null }) => Promise<void>
   salvarStatus: (linhas: LinhaFechamento[], patch: FechamentoPatch) => Promise<void>
   salvarIgnorar: (linhas: LinhaFechamento[], ignorada: boolean) => Promise<void>
 }
@@ -89,8 +91,9 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
   const [filtrosAbertos, setFiltrosAbertos] = useState(true)
 
   const [sel, setSel] = useState<Set<string>>(new Set())
-  const [cobrado, setCobrado] = useState<Record<string, number | null>>({}) // overrides salvos nesta sessão
-  const [draft, setDraft] = useState<Record<string, string>>({})            // valor em edição
+  const [cobrado, setCobrado] = useState<Record<string, { qtd: number | null; unit: number | null }>>({}) // overrides salvos nesta sessão
+  const [draftQtd, setDraftQtd] = useState<Record<string, string>>({})      // qtd cobrada em edição
+  const [draftUnit, setDraftUnit] = useState<Record<string, string>>({})    // valor unit. cobrado em edição
   const [modal, setModal] = useState<{ acao: Acao; linhas: LinhaFechamento[] } | null>(null)
   const [salvando, setSalvando] = useState(false)
 
@@ -99,7 +102,7 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
     try {
       const [cad, peds] = await Promise.all([loadCadastros(), loadPedidos()])
       setCadastros(cad); setPedidos(peds)
-      setSel(new Set()); setCobrado({}); setDraft({})
+      setSel(new Set()); setCobrado({}); setDraftQtd({}); setDraftUnit({})
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Falha ao carregar.')
     } finally {
@@ -113,10 +116,22 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
 
   const linhas = useMemo(() => adapter.montarLinhas(pedidos, cadastros), [pedidos, cadastros, adapter])
 
-  // Valor cobrado efetivo (override salvo nesta sessão tem prioridade sobre o carregado).
-  const valorCobradoDe = useCallback(
-    (l: LinhaFechamento) => (l.key in cobrado ? cobrado[l.key] : l.valorCobrado),
+  // Qtd / valor unit. cobrados efetivos (override desta sessão tem prioridade sobre o carregado).
+  const qtdCobradaDe = useCallback(
+    (l: LinhaFechamento) => (l.key in cobrado ? cobrado[l.key].qtd : l.qtdCobrada),
     [cobrado],
+  )
+  const unitCobradoDe = useCallback(
+    (l: LinhaFechamento) => (l.key in cobrado ? cobrado[l.key].unit : l.valorUnitCobrado),
+    [cobrado],
+  )
+  // Valor cobrado = qtd × valor unit (quando ambos informados); senão o total gravado (legado).
+  const valorCobradoDe = useCallback(
+    (l: LinhaFechamento) => {
+      const q = qtdCobradaDe(l), u = unitCobradoDe(l)
+      return q != null && u != null ? q * u : l.valorCobrado
+    },
+    [qtdCobradaDe, unitCobradoDe],
   )
 
   const fornecedoresPresentes = useMemo(() => {
@@ -168,10 +183,11 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
 
   const totais = useMemo(() => {
     const valor = visiveis.reduce((s, l) => s + l.valorTotal, 0)
+    const cobrado = visiveis.reduce((s, l) => s + (valorCobradoDe(l) ?? 0), 0)
     const pecas = visiveis.reduce((s, l) => s + l.qtd, 0)
     const forn = new Set(visiveis.map((l) => l.fornecedor)).size
-    return { valor, pecas, itens: visiveis.length, forn }
-  }, [visiveis])
+    return { valor, cobrado, dif: cobrado - valor, pecas, itens: visiveis.length, forn }
+  }, [visiveis, valorCobradoDe])
 
   function toggle(key: string) {
     setSel((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n })
@@ -182,17 +198,22 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
     setSel(marcadas ? new Set() : new Set(todas))
   }
 
-  async function salvarCobrado(l: LinhaFechamento) {
-    const raw = draft[l.key]
-    if (raw === undefined) return
-    const num = raw.trim() === '' ? null : (Number(raw) || 0)
-    setDraft((d) => { const n = { ...d }; delete n[l.key]; return n })
-    if (num === valorCobradoDe(l)) return
+  const parseNum = (s: string | undefined, atual: number | null): number | null => {
+    if (s === undefined) return atual                 // campo não editado nesta sessão
+    return s.trim() === '' ? null : (Number(s.replace(',', '.')) || 0)
+  }
+  async function salvarCobranca(l: LinhaFechamento) {
+    const qtd = parseNum(draftQtd[l.key], qtdCobradaDe(l))
+    const unit = parseNum(draftUnit[l.key], unitCobradoDe(l))
+    setDraftQtd((d) => { const n = { ...d }; delete n[l.key]; return n })
+    setDraftUnit((d) => { const n = { ...d }; delete n[l.key]; return n })
+    if (qtd === qtdCobradaDe(l) && unit === unitCobradoDe(l)) return   // nada mudou
+    const total = qtd != null && unit != null ? qtd * unit : null
     try {
-      await adapter.salvarValorCobrado(l, num)
-      setCobrado((c) => ({ ...c, [l.key]: num }))
+      await adapter.salvarCobranca(l, { qtd, unit, total })
+      setCobrado((c) => ({ ...c, [l.key]: { qtd, unit } }))
     } catch {
-      setErro('Falha ao salvar o valor cobrado.')
+      setErro('Falha ao salvar a cobrança conferida.')
     }
   }
 
@@ -224,6 +245,8 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
     const XLSX = await import('xlsx')
     const dados = visiveis.map((l) => {
       const vc = valorCobradoDe(l)
+      const qCob = qtdCobradaDe(l)
+      const uCob = unitCobradoDe(l)
       return {
         Fornecedor: l.fornecedor,
         Cliente: l.cliente,
@@ -232,6 +255,8 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
         'Qtde de peças': l.qtd,
         'Valor unitário': l.valorUnit,
         'Nosso valor': l.valorTotal,
+        'Qtd cobrada': qCob ?? '',
+        'Valor unit. cobrado': uCob ?? '',
         'Valor cobrado': vc ?? '',
         Diferença: vc != null ? vc - l.valorTotal : '',
         Status: STATUS_LABEL[l.status],
@@ -376,6 +401,8 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
                 <th className={`${th} text-right`}>Qtde</th>
                 <th className={`${th} text-right`}>Valor unitário</th>
                 <th className={`${th} text-right`}>Nosso valor</th>
+                <th className={`${th} text-right`}>Qtd cobrada</th>
+                <th className={`${th} text-right`}>Valor unit. cobrado</th>
                 <th className={`${th} text-right`}>Valor cobrado</th>
                 <th className={`${th} text-right`}>Diferença</th>
                 <th className={th}>Status</th>
@@ -386,6 +413,8 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
                 const podeAgir = acaoDaLinha(l) !== null || canIgnorar
                 const editavel = l.status === 'aberto' && canConciliar
                 const vc = valorCobradoDe(l)
+                const qCob = qtdCobradaDe(l)
+                const uCob = unitCobradoDe(l)
                 const dif = vc != null ? vc - l.valorTotal : null
                 const tip = l.status === 'fechado' ? `Fechado por ${l.fechadoPor || '—'} em ${fmtBRDataHora(l.fechadoEm) || '—'}`
                   : l.status === 'em_analise' ? `Conciliado por ${l.conciliadoPor || '—'} em ${fmtBRDataHora(l.conciliadoEm) || '—'}`
@@ -404,17 +433,35 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
                     <td className={`${td} tnum text-right`}>{l.qtd.toLocaleString('pt-BR')}</td>
                     <td className={`${td} tnum text-right`}>{fmtBRL(l.valorUnit)}</td>
                     <td className={`${td} tnum text-right`}>{fmtBRL(l.valorTotal)}</td>
+                    {/* Qtd cobrada pelo fornecedor (editável). Vermelho se diferir da nossa qtd. */}
+                    <td className={`${td} text-right`}>
+                      {editavel ? (
+                        <input type="number" min={0} step="1" inputMode="numeric"
+                          className="w-20 rounded-lg border border-line bg-surface px-2 py-1 text-right text-sm tabular-nums focus:border-ink/40 focus:outline-none"
+                          placeholder="—"
+                          value={draftQtd[l.key] !== undefined ? draftQtd[l.key] : (qCob != null ? String(qCob) : '')}
+                          onChange={(e) => setDraftQtd((d) => ({ ...d, [l.key]: e.target.value }))}
+                          onBlur={() => salvarCobranca(l)} />
+                      ) : (
+                        <span className={`tabular-nums ${qCob != null && qCob !== l.qtd ? 'font-semibold text-neg' : ''}`} title={qCob != null && qCob !== l.qtd ? `Diferente da nossa quantidade (${l.qtd.toLocaleString('pt-BR')})` : undefined}>{qCob != null ? qCob.toLocaleString('pt-BR') : '—'}</span>
+                      )}
+                    </td>
+                    {/* Valor unitário cobrado pelo fornecedor (editável). Vermelho se diferir do nosso. */}
                     <td className={`${td} text-right`}>
                       {editavel ? (
                         <input type="number" min={0} step="0.01" inputMode="decimal"
-                          className="w-28 rounded-lg border border-line bg-surface px-2 py-1 text-right text-sm tabular-nums focus:border-ink/40 focus:outline-none"
+                          className="w-24 rounded-lg border border-line bg-surface px-2 py-1 text-right text-sm tabular-nums focus:border-ink/40 focus:outline-none"
                           placeholder="0,00"
-                          value={draft[l.key] !== undefined ? draft[l.key] : (vc != null ? String(vc) : '')}
-                          onChange={(e) => setDraft((d) => ({ ...d, [l.key]: e.target.value }))}
-                          onBlur={() => salvarCobrado(l)} />
+                          value={draftUnit[l.key] !== undefined ? draftUnit[l.key] : (uCob != null ? String(uCob) : '')}
+                          onChange={(e) => setDraftUnit((d) => ({ ...d, [l.key]: e.target.value }))}
+                          onBlur={() => salvarCobranca(l)} />
                       ) : (
-                        <span className="tabular-nums">{vc != null ? fmtBRL(vc) : '—'}</span>
+                        <span className={`tabular-nums ${uCob != null && Math.abs(uCob - l.valorUnit) > 0.005 ? 'font-semibold text-neg' : ''}`} title={uCob != null && Math.abs(uCob - l.valorUnit) > 0.005 ? `Diferente do nosso valor unitário (${fmtBRL(l.valorUnit)})` : undefined}>{uCob != null ? fmtBRL(uCob) : '—'}</span>
                       )}
+                    </td>
+                    {/* Valor cobrado = qtd × valor unit cobrados (automático, não editável). */}
+                    <td className={`${td} tnum text-right`}>
+                      <span className="font-medium tabular-nums">{vc != null ? fmtBRL(vc) : '—'}</span>
                     </td>
                     <td className={`${td} tnum text-right ${dif == null ? 'text-muted' : dif > 0 ? 'text-neg' : dif < 0 ? 'text-pos' : 'text-muted'}`}>
                       {dif == null ? '—' : fmtBRL(dif)}
@@ -434,6 +481,8 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
                 <td className={`${td} tnum text-right font-semibold`}>{fmtBRL(totais.valor)}</td>
                 <td className={td}></td>
                 <td className={td}></td>
+                <td className={`${td} tnum text-right font-semibold`}>{fmtBRL(totais.cobrado)}</td>
+                <td className={`${td} tnum text-right font-semibold ${totais.dif > 0 ? 'text-neg' : totais.dif < 0 ? 'text-pos' : 'text-muted'}`}>{fmtBRL(totais.dif)}</td>
                 <td className={td}></td>
               </tr>
             </tfoot>
