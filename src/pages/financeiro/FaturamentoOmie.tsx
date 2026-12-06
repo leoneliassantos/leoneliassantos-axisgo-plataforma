@@ -26,6 +26,8 @@ function fmt2(v: number): string { return v.toLocaleString('pt-BR', { minimumFra
 function fmt0(v: number): string { return Math.round(v).toLocaleString('pt-BR', { maximumFractionDigits: 0 }) }
 function reais(v: number): string { return `R$ ${fmt2(v)}` }
 function pct(v: number): string { return `${(v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%` }
+// percentual com 1 casa SEMPRE (ex.: "6,1%")
+function pctFixo(v: number): string { return `${(v * 100).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%` }
 function fmtCompacto(v: number): string {
   const s = v < 0 ? '-' : ''
   const a = Math.abs(v)
@@ -317,6 +319,19 @@ function FaturamentoView() {
       .map(([k, v]) => { const [y, mo] = k.split('-').map(Number); return { label: `${MESES[mo - 1]}/${String(y).slice(2)}`, valor: v } })
   }, [filtradas])
 
+  // Layout "Power BI": ocupa a altura da viewport (sem rolagem de página). Mede o topo
+  // do painel e fixa a altura = janela − topo. Recalcula a cada render (acompanha o
+  // recolher dos filtros) e no resize. Mesmo padrão do IndicadoresProjetado.
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const [altura, setAltura] = useState<number | undefined>(undefined)
+  const calcAltura = useCallback(() => {
+    const el = wrapRef.current; if (!el) return
+    const top = el.getBoundingClientRect().top
+    setAltura(Math.max(340, Math.min(window.innerHeight - top - 14, window.innerHeight)))
+  }, [])
+  useLayoutEffect(() => { calcAltura() })
+  useEffect(() => { window.addEventListener('resize', calcAltura); return () => window.removeEventListener('resize', calcAltura) }, [calcAltura])
+
   async function handleUpload(file: File) {
     setErro(null); setAviso(null); setBusy(true)
     try {
@@ -386,8 +401,8 @@ function FaturamentoView() {
           </p>
         </div>
       ) : (
-        <>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div ref={wrapRef} style={{ height: altura, overflow: 'hidden' }} className="flex flex-col gap-3">
+          <div className="grid flex-none gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <Kpi lbl="Faturamento" valor={reais(tot.bruta)} cor={COR_BRUTA} tip="Receita Bruta = soma do Total da Nota Fiscal no período (emissão)." />
             <Kpi lbl="Impostos" valor={reais(tot.deducoes)} cor={COR_IMP} tip="Deduções sobre a venda: ICMS + PIS + COFINS + IPI + ICMS ST." />
             <Kpi lbl="Receita Líquida" valor={reais(tot.liquida)} cor={COR_LIQ} tip="Receita Bruta − (ICMS + PIS + COFINS + IPI + ICMS ST)." />
@@ -395,15 +410,16 @@ function FaturamentoView() {
             <Kpi lbl="Total de Mercadorias" valor={reais(tot.merc)} tip="Valor dos produtos (sem ST, frete, seguro e despesas acessórias). KPI secundário." />
           </div>
 
-          <div className="grid gap-3 lg:grid-cols-2">
-            <Cascata tot={tot} />
+          {/* Área que preenche o resto da tela: linha 1 (cascata + barras, auto) e
+              linha 2 (ranking, ocupa o resto e ROLA internamente). */}
+          <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-3 lg:grid-cols-2">
+            <div className="min-h-0 lg:col-span-1"><Cascata tot={tot} /></div>
             <TileC titulo="Faturamento no tempo" tip="Faturamento (Total da Nota Fiscal) por mês de emissão, dentro do período.">
               <BarrasMes serie={porMes} />
             </TileC>
+            <div className="min-h-0 lg:col-span-2 lg:h-full"><RankingProdutos itens={ranking} totalBruta={tot.bruta} /></div>
           </div>
-
-          <RankingProdutos itens={ranking} totalBruta={tot.bruta} />
-        </>
+        </div>
       )}
     </div>
   )
@@ -411,6 +427,9 @@ function FaturamentoView() {
 
 /* ============================ cascata Bruta → Líquida ============================ */
 function Cascata({ tot }: { tot: { bruta: number; icms: number; pis: number; cofins: number; ipi: number; icmsSt: number; liquida: number } }) {
+  const b = tot.bruta
+  // % de cada imposto sobre a Receita Bruta (guard: bruta 0 → "—")
+  const pctBase = (v: number) => (b > 0 ? pctFixo(Math.abs(v) / b) : '—')
   const linhas: { label: string; valor: number; deducao?: boolean; forte?: boolean }[] = [
     { label: 'Receita Bruta (faturamento)', valor: tot.bruta, forte: true },
     { label: '(−) ICMS', valor: -tot.icms, deducao: true },
@@ -421,25 +440,35 @@ function Cascata({ tot }: { tot: { bruta: number; icms: number; pis: number; cof
     { label: 'Receita Líquida', valor: tot.liquida, forte: true },
   ]
   return (
-    <div className="flex flex-col rounded-xl border border-line bg-surface p-3 shadow-card">
-      <div className="mb-1 flex items-center gap-1"><h3 className="text-[12px] font-bold text-ink">Receita Bruta → Líquida</h3><Info tip="Da Receita Bruta (Total da NF) descontam-se os tributos sobre a venda até a Receita Líquida. Os impostos aproximados (IBPT) não entram." /></div>
+    <div className="flex min-h-0 flex-col rounded-xl border border-line bg-surface p-3 shadow-card">
+      <div className="mb-1 flex flex-none items-center gap-1"><h3 className="text-[12px] font-bold text-ink">Receita Bruta → Líquida</h3><Info tip="Da Receita Bruta (Total da NF) descontam-se os tributos sobre a venda até a Receita Líquida. O % de cada imposto é sobre a Receita Bruta. Os impostos aproximados (IBPT) não entram." /></div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
       <table className="w-full text-[12.5px]">
         <tbody>
           {linhas.map((l, i) => (
-            <tr key={i} className="border-b border-line/60 last:border-0" style={{ background: l.forte ? '#eef1f6' : undefined }}>
+            <tr key={i} className="border-b border-line/60" style={{ background: l.forte ? '#eef1f6' : undefined }}>
               <td className="py-2 pr-4 text-ink" style={{ fontWeight: l.forte ? 700 : 400, paddingLeft: l.deducao ? 18 : 6 }}>{l.label}</td>
-              <td className="py-2 pr-2 text-right tabular-nums" style={{ fontWeight: l.forte ? 700 : 400, color: l.deducao ? COR_IMP : l.forte ? '#1b1815' : undefined }}>{`R$ ${fmt2(l.valor)}`}</td>
+              <td className="py-2 pr-2 text-right tabular-nums" style={{ fontWeight: l.forte ? 700 : 400, color: l.deducao ? COR_IMP : l.forte ? '#1b1815' : undefined }}>
+                {`R$ ${fmt2(l.valor)}`}
+                {l.deducao && <div className="text-[10px] font-normal text-muted">{pctBase(l.valor)}</div>}
+              </td>
             </tr>
           ))}
+          {/* Margem Líquida = Receita Líquida ÷ Receita Bruta */}
+          <tr>
+            <td className="py-1.5 pr-4 italic text-muted" style={{ paddingLeft: 6, fontSize: 11 }}>Margem Líquida</td>
+            <td className="py-1.5 pr-2 text-right italic tabular-nums text-muted" style={{ fontSize: 11 }}>{b > 0 ? pctFixo(tot.liquida / b) : '—'}</td>
+          </tr>
         </tbody>
       </table>
+      </div>
     </div>
   )
 }
 
 function TileC({ titulo, tip, children }: { titulo: string; tip: string; children: ReactNode }) {
   return (
-    <div className="flex min-h-[260px] flex-col rounded-xl border border-line bg-surface p-3 shadow-card">
+    <div className="flex h-full min-h-[220px] flex-col rounded-xl border border-line bg-surface p-3 shadow-card">
       <div className="mb-1 flex flex-none items-center gap-1"><h3 className="text-[12px] font-bold text-ink">{titulo}</h3><Info tip={tip} /></div>
       <div className="relative min-h-0 flex-1">{children}</div>
     </div>
@@ -497,15 +526,15 @@ function RankingProdutos({ itens, totalBruta }: { itens: { codigo: string; nome:
     : top
   const max = Math.max(1, ...linhas.map((p) => p.bruta))
   return (
-    <div className="flex flex-col rounded-xl border border-line bg-surface shadow-card">
-      <div className="flex items-center gap-1 border-b border-line px-4 py-2">
+    <div className="flex h-full min-h-0 flex-col rounded-xl border border-line bg-surface shadow-card">
+      <div className="flex flex-none items-center gap-1 border-b border-line px-4 py-2">
         <h3 className="text-[12px] font-bold text-ink">Produtos que mais faturam</h3>
         <Info tip="Ranking por FATURAMENTO em R$ (Total da NF). A base do Omie não traz quantidade, então o ranking é por valor, não por unidades vendidas." />
       </div>
-      <div className="overflow-x-auto">
+      <div className="min-h-0 flex-1 overflow-auto">
         <table className="w-full text-left text-[12.5px]">
           <thead>
-            <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
+            <tr className="sticky top-0 z-10 border-b border-line bg-surface text-[11px] uppercase tracking-wide text-muted">
               <th className="px-4 py-2 font-semibold">Produto</th>
               <th className="px-4 py-2 font-semibold" style={{ minWidth: 180 }}>Participação</th>
               <th className="px-4 py-2 text-right font-semibold">Faturamento</th>
