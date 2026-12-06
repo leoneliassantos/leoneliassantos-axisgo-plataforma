@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../auth/AuthContext'
 import { podeVerFinanceiro, podeExcluirProducao } from '../../auth/types'
 import { Modal, BtnPrimary, BtnGhost } from './Modal'
@@ -7,8 +7,8 @@ import { MentionPicker } from '../../components/MentionPicker'
 import { fmtBRfull, fmtBRDataHora, fmtBRL, fmtMesAno, hojeISO, daysBetween, statusClasse, temposPorEtapa, datasPorEtapa, etapaGargalo, ANO_MIN, ANO_MAX } from './helpers'
 import { ProdutoFields, produtoToDraft, oficinaDraftToInput, logosDraftToInput, gradeErro, TIPOS_LOGO, type ProdutoDraft, type TabCad } from './ProdutoFields'
 import {
-  type Produto, type ProdutoPatch, type StatusProd, type LogoInput, type Cadastro, type Cadastros, type Grade, type Nf,
-  ETAPAS, etapaLabel, PRIO_LABEL, STATUS_LABEL, TAMANHOS, situacaoAutomatica, SITUACAO_REGRA,
+  type Produto, type ProdutoPatch, type StatusProd, type LogoInput, type Cadastro, type Cadastros, type Grade, type Nf, type HistEntry,
+  ETAPAS, etapaLabel, PRIO_LABEL, STATUS_LABEL, TAMANHOS, situacaoAutomatica, SITUACAO_REGRA, loadHistorico,
 } from './data'
 
 const nomeDe = (list: Cadastro[], id: string | null) => (id ? list.find((c) => c.id === id)?.nome ?? '' : '')
@@ -63,22 +63,33 @@ export function ItemModal({
   const [obsTexto, setObsTexto] = useState('')
   const [obsMencao, setObsMencao] = useState<string[]>([])
 
+  // Linha do tempo carregada sob demanda ao abrir o card (não vem no load geral — é
+  // pesada e só o card usa). Recarrega quando o item muda (ex.: após mover/obs, que
+  // invalidam o cache); em cache quente a chamada é instantânea e não re-renderiza.
+  const [historico, setHistorico] = useState<HistEntry[]>(produto.historico)
+  useEffect(() => {
+    let active = true
+    loadHistorico(produto.id).then((h) => { if (active) setHistorico(h) }).catch(() => {})
+    return () => { active = false }
+  }, [produto])
+  const produtoComHist = useMemo(() => ({ ...produto, historico }), [produto, historico])
+
   const indicadores = useMemo(() => {
     const concl = ETAPAS.map((e) => produto.datas[e.id]).filter(Boolean).sort()
     const lead = concl.length >= 2 ? daysBetween(concl[0], concl[concl.length - 1]) : 0
     return { concluidas: concl.length, lead }
   }, [produto.datas])
 
-  const tempos = useMemo(() => temposPorEtapa(produto, pedidoData ?? '', hojeISO()), [produto, pedidoData])
-  const datasEtapas = useMemo(() => datasPorEtapa(produto, pedidoData ?? ''), [produto, pedidoData])
+  const tempos = useMemo(() => temposPorEtapa(produtoComHist, pedidoData ?? '', hojeISO()), [produtoComHist, pedidoData])
+  const datasEtapas = useMemo(() => datasPorEtapa(produtoComHist, pedidoData ?? ''), [produtoComHist, pedidoData])
   const gargalo = useMemo(() => etapaGargalo(tempos), [tempos])
   const fmtDias = (n: number) => `${n} ${n === 1 ? 'dia' : 'dias'}`
 
   // Ordem real de auditoria: pelo momento em que cada ação foi de fato registrada
   // (criadoEm), não pela data de ocorrência informada — que pode ser retroativa.
   const historicoOrd = useMemo(
-    () => [...produto.historico].sort((a, b) => (a.criadoEm || a.data).localeCompare(b.criadoEm || b.data)),
-    [produto.historico],
+    () => [...historico].sort((a, b) => (a.criadoEm || a.data).localeCompare(b.criadoEm || b.data)),
+    [historico],
   )
 
   /** Compara os valores do formulário com o item salvo e descreve o que mudou. */

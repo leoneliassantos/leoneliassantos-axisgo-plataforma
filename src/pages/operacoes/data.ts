@@ -7,7 +7,8 @@
  *  configurado (modo DEMO), guarda tudo no localStorage do navegador,
  *  para dar para clicar e testar antes do banco estar ligado.
  * ================================================================== */
-import { supabase, isSupabaseConfigured } from '../../lib/supabase'
+import { supabase, isSupabaseConfigured, fetchAllRows } from '../../lib/supabase'
+import { cached, invalidate } from '../../lib/cache'
 
 export type Prioridade = 'alta' | 'media' | 'baixa'
 export type StatusProd = 'ok' | 'atrasado' | 'alerta' | 'aguardando'
@@ -355,22 +356,24 @@ export async function loadCadastros(): Promise<Cadastros> {
     const db = demoLoad()
     return { clientes: db.clientes, uniformes: db.uniformes, cores: db.cores, tecidos: db.tecidos, fornecedores: db.fornecedores }
   }
-  const [cli, uni, cor, tec, forn] = await Promise.all([
-    supabase!.from('clientes').select('id, nome, apelido, contato, bloqueado').order('nome'),
-    supabase!.from('uniformes').select('id, nome, bloqueado').order('nome'),
-    supabase!.from('cores').select('id, nome, bloqueado').order('nome'),
-    supabase!.from('tecidos').select('id, nome, bloqueado').order('nome'),
-    supabase!.from('fornecedores').select('id, nome, bloqueado').order('nome'),
-  ])
-  const err = cli.error || uni.error || cor.error || tec.error || forn.error
-  if (err) throw new Error(err.message)
-  return {
-    clientes: (cli.data as Cadastro[]) ?? [],
-    uniformes: (uni.data as Cadastro[]) ?? [],
-    cores: (cor.data as Cadastro[]) ?? [],
-    tecidos: (tec.data as Cadastro[]) ?? [],
-    fornecedores: (forn.data as Cadastro[]) ?? [],
-  }
+  return cached<Cadastros>('cad:lista', 300_000, async () => {
+    const [cli, uni, cor, tec, forn] = await Promise.all([
+      supabase!.from('clientes').select('id, nome, apelido, contato, bloqueado').order('nome'),
+      supabase!.from('uniformes').select('id, nome, bloqueado').order('nome'),
+      supabase!.from('cores').select('id, nome, bloqueado').order('nome'),
+      supabase!.from('tecidos').select('id, nome, bloqueado').order('nome'),
+      supabase!.from('fornecedores').select('id, nome, bloqueado').order('nome'),
+    ])
+    const err = cli.error || uni.error || cor.error || tec.error || forn.error
+    if (err) throw new Error(err.message)
+    return {
+      clientes: (cli.data as Cadastro[]) ?? [],
+      uniformes: (uni.data as Cadastro[]) ?? [],
+      cores: (cor.data as Cadastro[]) ?? [],
+      tecidos: (tec.data as Cadastro[]) ?? [],
+      fornecedores: (forn.data as Cadastro[]) ?? [],
+    }
+  })
 }
 
 export type TabelaCadastro = 'clientes' | 'uniformes' | 'cores' | 'tecidos' | 'fornecedores'
@@ -385,6 +388,7 @@ export async function addCadastro(
   nome: string,
   extra?: { apelido?: string; contato?: string },
 ): Promise<Cadastro> {
+  invalidate('cad:')
   const nomeTrim = nome.trim()
   if (isDemo) {
     const db = demoLoad()
@@ -416,6 +420,7 @@ export async function updateCadastro(
   id: string,
   patch: { nome?: string; apelido?: string; contato?: string },
 ): Promise<void> {
+  invalidate('cad:')
   if (isDemo) {
     const db = demoLoad()
     const item = db[tabela].find((c) => c.id === id)
@@ -442,6 +447,7 @@ export async function updateCadastro(
 
 /** Bloqueia/desbloqueia um cadastro (nunca exclui). */
 export async function setBloqueado(tabela: TabelaCadastro, id: string, bloqueado: boolean): Promise<void> {
+  invalidate('cad:')
   if (isDemo) {
     const db = demoLoad()
     const item = db[tabela].find((c) => c.id === id)
@@ -473,16 +479,22 @@ export async function loadPedidos(opts?: { incluirExcluidos?: boolean }): Promis
       }
     })
   }
-  const opQuery = supabase!.from('op').select('id, cliente_id, numero_proposta, numero_pedido, vendedor, data_pedido, prioridade, evento, amostra, data_entrega, observacao, excluido, excluido_em, excluido_por, clientes(nome)').order('data_pedido', { ascending: false })
-  const [ops, prods, logos, datas, hist, nfs] = await Promise.all([
-    opts?.incluirExcluidos ? opQuery : opQuery.eq('excluido', false),
-    supabase!.from('op_produtos').select('id, op_id, uniforme_id, cor_id, tecido_id, numero_proposta, numero_pedido, vendedor, qtd, valor_unitario, prioridade, status, situacao_auto, etapa_id, progresso, responsavel, previsao_entrega, observacao, evento, amostra, grade, oficina_fornecedor_id, oficina_mes_fechamento, oficina_data_envio, oficina_valor_unitario, oficina_status, oficina_valor_cobrado, oficina_conciliado_por, oficina_conciliado_em, oficina_fechado_por, oficina_fechado_em, oficina_cobranca_ignorada, uniformes(nome), cores(nome), tecidos(nome)'),
-    supabase!.from('op_produto_logo').select('produto_id, tipo, fornecedor_id, mes_fechamento, data_envio, valor_unitario, status, valor_cobrado, conciliado_por, conciliado_em, fechado_por, fechado_em, cobranca_ignorada, fornecedores(nome)'),
-    supabase!.from('op_produto_etapa').select('produto_id, etapa_id, data_conclusao'),
-    supabase!.from('op_etapa_historico').select('id, produto_id, kind, etapa_de, etapa_para, data, texto, usuario, created_at').order('created_at'),
-    supabase!.from('op_nf').select('id, op_id, numero, data_emissao, valor, frete_mm, frete_empresa, frete_valor').order('created_at'),
+  const incluir = !!opts?.incluirExcluidos
+  // Cache entre navegações (invalidado nas escritas) + paginação (fetchAllRows)
+  // para não truncar silenciosamente acima de ~1000 linhas. O histórico/linha do
+  // tempo NÃO vem aqui — é pesado e só usado no card; carrega sob demanda (loadHistorico).
+  return cached<Pedido[]>(`op:pedidos:${incluir ? 'all' : 'ativos'}`, 60_000, async () => {
+  const [ops, prods, logos, datas, nfs] = await Promise.all([
+    fetchAllRows<Record<string, unknown>>((from, to) => {
+      const base = supabase!.from('op').select('id, cliente_id, numero_proposta, numero_pedido, vendedor, data_pedido, prioridade, evento, amostra, data_entrega, observacao, excluido, excluido_em, excluido_por, clientes(nome)').order('data_pedido', { ascending: false }).order('id')
+      return (incluir ? base : base.eq('excluido', false)).range(from, to)
+    }),
+    fetchAllRows<Record<string, unknown>>((from, to) => supabase!.from('op_produtos').select('id, op_id, uniforme_id, cor_id, tecido_id, numero_proposta, numero_pedido, vendedor, qtd, valor_unitario, prioridade, status, situacao_auto, etapa_id, progresso, responsavel, previsao_entrega, observacao, evento, amostra, grade, oficina_fornecedor_id, oficina_mes_fechamento, oficina_data_envio, oficina_valor_unitario, oficina_status, oficina_valor_cobrado, oficina_conciliado_por, oficina_conciliado_em, oficina_fechado_por, oficina_fechado_em, oficina_cobranca_ignorada, uniformes(nome), cores(nome), tecidos(nome)').order('id').range(from, to)),
+    fetchAllRows<Record<string, unknown>>((from, to) => supabase!.from('op_produto_logo').select('produto_id, tipo, fornecedor_id, mes_fechamento, data_envio, valor_unitario, status, valor_cobrado, conciliado_por, conciliado_em, fechado_por, fechado_em, cobranca_ignorada, fornecedores(nome)').order('produto_id').order('tipo').range(from, to)),
+    fetchAllRows<Record<string, unknown>>((from, to) => supabase!.from('op_produto_etapa').select('produto_id, etapa_id, data_conclusao').order('produto_id').order('etapa_id').range(from, to)),
+    fetchAllRows<Record<string, unknown>>((from, to) => supabase!.from('op_nf').select('id, op_id, numero, data_emissao, valor, frete_mm, frete_empresa, frete_valor').order('created_at').order('id').range(from, to)),
   ])
-  const err = ops.error || prods.error || logos.error || datas.error || hist.error || nfs.error
+  const err = ops.error || prods.error || logos.error || datas.error || nfs.error
   if (err) throw new Error(err.message)
 
   const nfsByOp = new Map<string, Nf[]>()
@@ -514,18 +526,6 @@ export async function loadPedidos(opts?: { incluirExcluidos?: boolean }): Promis
     const m = datasByProd.get(d.produto_id as string) ?? {}
     if (d.data_conclusao) m[d.etapa_id as string] = dateOnly(d.data_conclusao)
     datasByProd.set(d.produto_id as string, m)
-  }
-  const histByProd = new Map<string, HistEntry[]>()
-  for (const h of (hist.data ?? []) as Array<Record<string, unknown>>) {
-    const arr = histByProd.get(h.produto_id as string) ?? []
-    arr.push({
-      id: h.id as string, kind: h.kind as 'mov' | 'obs',
-      etapaDe: (h.etapa_de as string) ?? null, etapaPara: (h.etapa_para as string) ?? null,
-      data: dateOnly(h.data), criadoEm: (h.created_at as string) ?? '',
-      texto: (h.texto as string) ?? null,
-      usuario: (h.usuario as string) ?? null,
-    })
-    histByProd.set(h.produto_id as string, arr)
   }
   const prodsByOp = new Map<string, Produto[]>()
   for (const p of (prods.data ?? []) as Array<Record<string, unknown>>) {
@@ -564,7 +564,7 @@ export async function loadPedidos(opts?: { incluirExcluidos?: boolean }): Promis
       },
       logos: logosByProd.get(p.id as string) ?? [],
       datas: datasByProd.get(p.id as string) ?? {},
-      historico: histByProd.get(p.id as string) ?? [],
+      historico: [], // carregado sob demanda ao abrir o card (loadHistorico)
     })
     prodsByOp.set(p.op_id as string, arr)
   }
@@ -581,6 +581,28 @@ export async function loadPedidos(opts?: { incluirExcluidos?: boolean }): Promis
     nfs: nfsByOp.get(o.id as string) ?? [],
     produtos: prodsByOp.get(o.id as string) ?? [],
   }))
+  })
+}
+
+/** Carrega o histórico/linha do tempo de UM produto — sob demanda, ao abrir o card
+ *  (não vem no load geral porque é pesado e só o card usa). */
+export async function loadHistorico(produtoId: string): Promise<HistEntry[]> {
+  if (isDemo) {
+    const prod = demoLoad().pedidos.flatMap((p) => p.produtos).find((p) => p.id === produtoId)
+    return (prod?.historico ?? []) as HistEntry[]
+  }
+  return cached<HistEntry[]>(`op:hist:${produtoId}`, 60_000, async () => {
+    const { data, error } = await supabase!.from('op_etapa_historico')
+      .select('id, produto_id, kind, etapa_de, etapa_para, data, texto, usuario, created_at')
+      .eq('produto_id', produtoId).order('created_at')
+    if (error) throw new Error(error.message)
+    return ((data ?? []) as Array<Record<string, unknown>>).map((h) => ({
+      id: h.id as string, kind: h.kind as 'mov' | 'obs',
+      etapaDe: (h.etapa_de as string) ?? null, etapaPara: (h.etapa_para as string) ?? null,
+      data: dateOnly(h.data), criadoEm: (h.created_at as string) ?? '',
+      texto: (h.texto as string) ?? null, usuario: (h.usuario as string) ?? null,
+    }))
+  })
 }
 
 /** Só a parte de data (YYYY-MM-DD) de um valor do banco. Preserva anos fora do
@@ -637,6 +659,7 @@ function logoRow(produtoId: string, l: LogoInput): Record<string, unknown> {
 
 /** Salva o valor que a OFICINA está cobrando (conciliação) para um item. */
 export async function setOficinaValorCobrado(produtoId: string, valor: number | null): Promise<void> {
+  invalidate('op:')
   if (!supabase) return
   const { error } = await supabase.from('op_produtos').update({ oficina_valor_cobrado: valor }).eq('id', produtoId)
   if (error) throw new Error(error.message)
@@ -644,6 +667,7 @@ export async function setOficinaValorCobrado(produtoId: string, valor: number | 
 
 /** Salva o valor que a LOGOMARCA (tipo) está cobrando (conciliação) para um item. */
 export async function setLogoValorCobrado(produtoId: string, tipo: TipoLogo, valor: number | null): Promise<void> {
+  invalidate('op:')
   if (!supabase) return
   const { error } = await supabase.from('op_produto_logo').update({ valor_cobrado: valor }).eq('produto_id', produtoId).eq('tipo', tipo)
   if (error) throw new Error(error.message)
@@ -661,6 +685,7 @@ function oficinaStatusColumns(patch: FechamentoPatch): Record<string, unknown> {
 
 /** Atualiza o status de fechamento de vários itens de OFICINA de uma vez. */
 export async function setOficinaFechamento(produtoIds: string[], patch: FechamentoPatch): Promise<void> {
+  invalidate('op:')
   if (!supabase || produtoIds.length === 0) return
   const { error } = await supabase.from('op_produtos').update(oficinaStatusColumns(patch)).in('id', produtoIds)
   if (error) throw new Error(error.message)
@@ -678,6 +703,7 @@ function logoStatusColumns(patch: FechamentoPatch): Record<string, unknown> {
 
 /** Atualiza o status de fechamento de várias aplicações de LOGOMARCA (chave produto_id+tipo). */
 export async function setLogoFechamento(keys: Array<{ produtoId: string; tipo: TipoLogo }>, patch: FechamentoPatch): Promise<void> {
+  invalidate('op:')
   if (!supabase || keys.length === 0) return
   const cols = logoStatusColumns(patch)
   const porTipo = new Map<TipoLogo, string[]>()
@@ -690,6 +716,7 @@ export async function setLogoFechamento(keys: Array<{ produtoId: string; tipo: T
 
 /** Ignora/restaura vários itens de OFICINA na Cobrança (limpeza de legados, reversível). */
 export async function setOficinaIgnorada(produtoIds: string[], ignorada: boolean): Promise<void> {
+  invalidate('op:')
   if (!supabase || produtoIds.length === 0) return
   const { error } = await supabase.from('op_produtos').update({ oficina_cobranca_ignorada: ignorada }).in('id', produtoIds)
   if (error) throw new Error(error.message)
@@ -697,6 +724,7 @@ export async function setOficinaIgnorada(produtoIds: string[], ignorada: boolean
 
 /** Ignora/restaura várias aplicações de LOGOMARCA (chave produto_id+tipo) na Cobrança. */
 export async function setLogoIgnorada(keys: Array<{ produtoId: string; tipo: TipoLogo }>, ignorada: boolean): Promise<void> {
+  invalidate('op:')
   if (!supabase || keys.length === 0) return
   const porTipo = new Map<TipoLogo, string[]>()
   for (const k of keys) porTipo.set(k.tipo, [...(porTipo.get(k.tipo) ?? []), k.produtoId])
@@ -714,6 +742,7 @@ function rel(v: unknown): string {
 }
 
 export async function createPedido(input: NovoPedidoInput, cadastros: Cadastros): Promise<void> {
+  invalidate('op:')
   if (isDemo) {
     const db = demoLoad()
     const cliente = db.clientes.find((c) => c.id === input.clienteId)
@@ -783,6 +812,7 @@ export interface PedidoPatch {
 
 /** Atualiza dados do cabeçalho do pedido (ex.: corrigir a data de entrega). */
 export async function updatePedido(opId: string, patch: PedidoPatch): Promise<void> {
+  invalidate('op:')
   if (isDemo) {
     const db = demoLoad()
     const ped = db.pedidos.find((o) => o.id === opId)
@@ -824,6 +854,7 @@ export async function addNf(opId: string, nf: Omit<Nf, 'id'>): Promise<Nf> {
 
 /** Corrige os dados de uma Nota Fiscal já lançada. */
 export async function updateNf(opId: string, nfId: string, nf: Omit<Nf, 'id'>): Promise<void> {
+  invalidate('op:')
   if (isDemo) {
     const db = demoLoad()
     const ped = db.pedidos.find((o) => o.id === opId)
@@ -836,6 +867,7 @@ export async function updateNf(opId: string, nfId: string, nf: Omit<Nf, 'id'>): 
 
 /** Exclui uma Nota Fiscal lançada por engano. */
 export async function deleteNf(opId: string, nfId: string): Promise<void> {
+  invalidate('op:')
   if (isDemo) {
     const db = demoLoad()
     const ped = db.pedidos.find((o) => o.id === opId)
@@ -911,6 +943,7 @@ export interface ProdutoPatch {
 }
 
 export async function updateProduto(id: string, patch: ProdutoPatch): Promise<void> {
+  invalidate('op:')
   if (isDemo) {
     const db = demoLoad()
     for (const ped of db.pedidos) {
@@ -966,6 +999,7 @@ export async function updateProduto(id: string, patch: ProdutoPatch): Promise<vo
 
 /** Substitui as logomarcas de um produto (apaga as antigas e grava as novas). */
 export async function setProdutoLogos(produtoId: string, logos: LogoInput[]): Promise<void> {
+  invalidate('op:')
   if (isDemo) {
     const db = demoLoad()
     for (const ped of db.pedidos) {
@@ -998,6 +1032,7 @@ function ordemEtapa(id: string): number {
  * conclusões da etapa de destino em diante (o item ainda não as cumpriu de novo).
  */
 export async function moveProduto(id: string, de: string, para: string, data: string, obs: string, usuario = ''): Promise<void> {
+  invalidate('op:')
   const prog = progressoDaEtapa(para)
   const oDe = ordemEtapa(de)
   const oPara = ordemEtapa(para)
@@ -1071,6 +1106,7 @@ export async function addObservacao(id: string, data: string, texto: string, usu
  *  com `reativarPedido`. Aparece na tela Ordens de Produção com a situação "Excluído"
  *  enquanto não for reativada. */
 export async function excluirPedido(opId: string, usuario?: string | null): Promise<void> {
+  invalidate('op:')
   if (isDemo) {
     const db = demoLoad()
     const ped = db.pedidos.find((p) => p.id === opId)
@@ -1095,6 +1131,7 @@ export async function reativarPedido(opId: string): Promise<void> {
 
 /** Exclui um item/card criado por engano (não mexe nos outros itens do pedido). Irreversível. */
 export async function deleteProduto(opId: string, produtoId: string): Promise<void> {
+  invalidate('op:')
   if (isDemo) {
     const db = demoLoad()
     const ped = db.pedidos.find((p) => p.id === opId)
