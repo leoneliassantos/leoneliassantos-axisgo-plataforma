@@ -821,11 +821,21 @@ type CompItem = { nome: string; data: string; valor: number; canal: string; nume
 type CompOrc = { titulo: string; sub: string; total: number; itens: CompItem[] }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function FluxoViewOrcado({ f, abertura, onAbrir }: { f: any; abertura: string; onAbrir: (c: CompOrc) => void }) {
-  const [aberto, setAberto] = useState<Set<string>>(new Set())
+  const [aberto, setAberto] = useState<Set<string>>(new Set())   // categorias de saída expandidas (→ fornecedores)
+  const [entAberto, setEntAberto] = useState(false)              // detalhe das entradas (canais)
+  const [saiAberto, setSaiAberto] = useState(false)              // detalhe das saídas (categorias)
   const cols = f.cols as { key: string; label: string }[]
   const toggle = (c: string) => setAberto((p) => { const n = new Set(p); n.has(c) ? n.delete(c) : n.add(c); return n })
   const entradaRows = f.entradaRows as { nome: string; vals: Record<string, number>; total: number }[]
   const despesaRows = f.despesaRows as { nome: string; vals: Record<string, number>; total: number; fornecedores: { nome: string; vals: Record<string, number>; total: number }[] }[]
+
+  // Visão resumida: a tabela abre recolhida (só as linhas-mestre) e cada total "explode"
+  // no seu detalhe. O botão alterna tudo de uma vez (inclui os fornecedores de cada categoria).
+  const algumAberto = entAberto || saiAberto || aberto.size > 0
+  const toggleTudo = () => {
+    if (algumAberto) { setEntAberto(false); setSaiAberto(false); setAberto(new Set()) }
+    else { setEntAberto(true); setSaiAberto(true); setAberto(new Set(despesaRows.map((r) => r.nome))) }
+  }
 
   const abrir = (filtro: (e: EvDet) => boolean, titulo: string, colLabel: string) => {
     const itens = (f.eventos as EvDet[]).filter(filtro)
@@ -842,6 +852,9 @@ function FluxoViewOrcado({ f, abertura, onAbrir }: { f: any; abertura: string; o
         <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: '#fef3c7', border: '1px solid #fcd34d' }} /><b style={{ color: '#92400e' }}>Atrasado</b> — vencido (previsão antes de hoje), ainda em aberto. Só para visualizar; não entra no saldo.</span>
         <span className="inline-flex items-center gap-1.5">Saldo inicial = saldo de abertura (<b className="text-ink">{br(abertura)}</b>).</span>
         <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: '#fff', border: '1px solid #d9cfc4' }} /><b className="text-ink">Demais colunas</b> — projeção pela previsão (títulos do Omie em aberto, com reagendamentos aplicados).</span>
+        <button onClick={toggleTudo} className="ml-auto flex-none rounded-md border border-line bg-white px-2.5 py-1 text-[11px] font-semibold text-ink transition hover:bg-paper" title="Mostrar ou ocultar o detalhe de Entradas e Saídas.">
+          {algumAberto ? '▾ Recolher tudo' : '▸ Expandir tudo'}
+        </button>
       </div>
       <div className="overflow-x-auto">
       <table className="w-auto border-collapse text-[12.5px]">
@@ -859,20 +872,25 @@ function FluxoViewOrcado({ f, abertura, onAbrir }: { f: any; abertura: string; o
           </tr>
         </thead>
         <tbody>
-          <LinhaFluxo label="Saldo Inicial" bold>
+          <LinhaFluxo label="Saldo Inicial" bold bg={BG_SLD}>
             {cols.map((c) => <ValCell key={c.key} v={f.saldoInicial[c.key]} bold />)}
           </LinhaFluxo>
 
-          {entradaRows.map((r) => (
+          {/* ENTRADAS — o total é a linha-mestre; a seta explode nos canais. */}
+          <LinhaFluxo label="Total de Entradas" bold bg={BG_IN} chevron={entradaRows.length > 0} open={entAberto} onToggle={() => setEntAberto((o) => !o)}>
+            {cols.map((c) => <ValCell key={c.key} v={f.totalEntradas[c.key]} bold color={COR_IN} />)}
+          </LinhaFluxo>
+          {entAberto && entradaRows.map((r) => (
             <LinhaFluxo key={r.nome} label={`(+) ${r.nome}`} indent={1}>
               {cols.map((c) => <ValCell key={c.key} v={r.vals[c.key]} color={COR_IN} onClick={() => abrir((e) => e.tipo === 'entrada' && e.canal === r.nome && e.colKey === c.key, `Entradas · ${r.nome}`, c.label)} />)}
             </LinhaFluxo>
           ))}
-          <LinhaFluxo label="Total de Entradas" bold bg={BG_IN}>
-            {cols.map((c) => <ValCell key={c.key} v={f.totalEntradas[c.key]} bold color={COR_IN} />)}
-          </LinhaFluxo>
 
-          {despesaRows.map((r) => (
+          {/* SAÍDAS — o total é a linha-mestre; a seta explode nas categorias (e cada uma, nos fornecedores). */}
+          <LinhaFluxo label="Total de Saídas" bold bg={BG_OUT} chevron={despesaRows.length > 0} open={saiAberto} onToggle={() => setSaiAberto((o) => !o)}>
+            {cols.map((c) => <ValCell key={c.key} v={f.totalSaidas[c.key]} bold color={COR_OUT} />)}
+          </LinhaFluxo>
+          {saiAberto && despesaRows.map((r) => (
             <Fragment key={r.nome}>
               <LinhaFluxo label={`(-) ${r.nome}`} indent={1} chevron={r.fornecedores.length > 0} open={aberto.has(r.nome)} onToggle={() => toggle(r.nome)}>
                 {cols.map((c) => <ValCell key={c.key} v={r.vals[c.key]} color={COR_OUT} onClick={() => abrir((e) => e.tipo === 'saida' && e.categoria === r.nome && e.colKey === c.key, r.nome, c.label)} />)}
@@ -884,10 +902,8 @@ function FluxoViewOrcado({ f, abertura, onAbrir }: { f: any; abertura: string; o
               ))}
             </Fragment>
           ))}
-          <LinhaFluxo label="Total de Saídas" bold bg={BG_OUT}>
-            {cols.map((c) => <ValCell key={c.key} v={f.totalSaidas[c.key]} bold color={COR_OUT} />)}
-          </LinhaFluxo>
 
+          {/* FECHAMENTO */}
           <LinhaFluxo label="Fluxo Orçado" bold>
             {cols.map((c) => <ValCell key={c.key} v={f.fluxoOp[c.key]} bold color={f.fluxoOp[c.key] >= 0 ? COR_IN : COR_OUT} />)}
           </LinhaFluxo>
