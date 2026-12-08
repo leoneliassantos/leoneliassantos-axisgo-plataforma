@@ -878,7 +878,7 @@ function FluxoViewOrcado({ f, abertura, onAbrir }: { f: any; abertura: string; o
 
           {/* ENTRADAS — o total é a linha-mestre; a seta explode nos canais. */}
           <LinhaFluxo label="Total de Entradas" bold bg={BG_IN} chevron={entradaRows.length > 0} open={entAberto} onToggle={() => setEntAberto((o) => !o)}>
-            {cols.map((c) => <ValCell key={c.key} v={f.totalEntradas[c.key]} bold color={COR_IN} />)}
+            {cols.map((c) => <ValCell key={c.key} v={f.totalEntradas[c.key]} bold color={COR_IN} onClick={() => abrir((e) => e.tipo === 'entrada' && e.colKey === c.key, 'Total de Entradas', c.label)} />)}
           </LinhaFluxo>
           {entAberto && entradaRows.map((r) => (
             <LinhaFluxo key={r.nome} label={`(+) ${r.nome}`} indent={1}>
@@ -888,7 +888,7 @@ function FluxoViewOrcado({ f, abertura, onAbrir }: { f: any; abertura: string; o
 
           {/* SAÍDAS — o total é a linha-mestre; a seta explode nas categorias (e cada uma, nos fornecedores). */}
           <LinhaFluxo label="Total de Saídas" bold bg={BG_OUT} chevron={despesaRows.length > 0} open={saiAberto} onToggle={() => setSaiAberto((o) => !o)}>
-            {cols.map((c) => <ValCell key={c.key} v={f.totalSaidas[c.key]} bold color={COR_OUT} />)}
+            {cols.map((c) => <ValCell key={c.key} v={f.totalSaidas[c.key]} bold color={COR_OUT} onClick={() => abrir((e) => e.tipo === 'saida' && e.colKey === c.key, 'Total de Saídas', c.label)} />)}
           </LinhaFluxo>
           {saiAberto && despesaRows.map((r) => (
             <Fragment key={r.nome}>
