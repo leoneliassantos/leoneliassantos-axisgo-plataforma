@@ -543,6 +543,19 @@ export function Dre() {
           <p className="text-[12px] text-muted">
             Regime de competência · a partir do Razão Contábil{anos.length ? ` · ${anos.join('/')}` : ''} · negativos entre parênteses
           </p>
+          {modo === 'dre' && !vazio && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="font-medium text-muted">Exibindo:</span>
+              {temDdl && (
+                <span className="inline-flex items-center rounded-full bg-ink px-2.5 py-0.5 font-bold text-white" title="Resultado selecionado nas Opções">
+                  {resultado === 'gerencial' ? 'Gerencial' : 'Contábil'}
+                </span>
+              )}
+              <span className="inline-flex items-center rounded-full bg-ink px-2.5 py-0.5 font-bold text-white" title="Visão selecionada nas Opções">
+                {view === 'anual' ? 'Acumulado' : 'Mensal'}
+              </span>
+            </div>
+          )}
         </div>
         {modo === 'dre' && <BotaoOpcoes onClick={() => setPainelAberto(true)} ativos={filtrosAtivos} />}
         <input ref={fileRef} type="file" accept=".xls,.xlsx" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = '' }} />
@@ -560,6 +573,8 @@ export function Dre() {
 
       {modo === 'dre' && (
         <PainelOpcoes aberto={painelAberto} onClose={() => setPainelAberto(false)}>
+          {/* dre-mod (display:contents) leva os estilos escopados .seg/.periodo-sel para dentro do portal sem alterar o layout */}
+          <div className="dre-mod" style={{ display: 'contents' }}>
           {!vazio && (
             <SecaoPainel titulo="Filtros">
               <div>
@@ -664,6 +679,7 @@ export function Dre() {
             )}
             {isAdmin && <GuiaUpload {...GUIA_DRE} className="w-full justify-center" />}
           </SecaoPainel>
+          </div>
         </PainelOpcoes>
       )}
 
