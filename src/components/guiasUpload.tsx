@@ -101,17 +101,16 @@ export const GUIA_FATURAMENTO_BLING: GuiaUploadProps = {
   title: 'Como atualizar o Faturamento',
   subtitle: 'Notas Fiscais Emitidas (Bling) — uma empresa por vez',
   resumo:
-    'São **duas empresas** (Simples e RPA), com **um botão para cada**. Cada envio substitui **só o faturamento daquela empresa**. Conta **só notas autorizadas** (Emitida DANFE).',
+    'Duas empresas (Simples e RPA). Você pode subir **um arquivo por empresa** OU **um arquivo só com as 2 abas** (MM-UNIFORMES = Simples, MM-COMPANY = RPA) — o sistema reconhece a empresa **pela aba**. Conta **só notas autorizadas** (Emitida DANFE).',
   passos: [
-    { titulo: 'Exporte no Bling', texto: 'No Bling, gere o relatório **Notas Fiscais Emitidas** (de saída) de **cada empresa**, em Excel (`.xlsx`).' },
-    { titulo: 'Suba o Simples', texto: 'Clique no botão **“↑ Base do Simples”** e selecione o Excel da empresa do **Simples** (aba MM-UNIFORMES).' },
-    { titulo: 'Suba o RPA', texto: 'Clique em **“↑ Base do RPA”** e selecione o Excel da empresa do **RPA** (aba MM-COMPANY).' },
-    { titulo: 'Confira a confirmação verde', texto: 'A cada envio aparece o aviso verde com a empresa, quantas notas entraram e o total.' },
+    { titulo: 'Exporte no Bling', texto: 'No Bling, gere o relatório **Notas Fiscais Emitidas** (de saída) em Excel (`.xlsx`) — de cada empresa, ou das duas juntas (2 abas).' },
+    { titulo: 'Suba pela Opções', texto: 'Em **Opções → Atualizar base**, clique em **“↑ Base do Simples”** ou **“↑ Base do RPA”** e selecione o arquivo. Se o arquivo tiver as 2 abas, as duas empresas sobem de uma vez.' },
+    { titulo: 'Confira a confirmação', texto: 'Aparece a confirmação com a(s) empresa(s), quantas notas entraram e o total. Confirme.' },
   ],
   aviso: {
     titulo: 'Pode ficar tranquilo',
     itens: [
-      'Cada botão substitui **só a empresa** (Simples OU RPA) daquele arquivo.',
+      'Substitui **só a(s) empresa(s) do arquivo**; a outra fica intacta.',
       'Conta **só notas autorizadas**; o rodapé de “Total” do Bling é ignorado.',
     ],
   },

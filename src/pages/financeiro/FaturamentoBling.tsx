@@ -59,16 +59,23 @@ const normH = (h: unknown) => (h ?? '').toString().toUpperCase().normalize('NFD'
 const autorizada = (s: string) => /emitid|autoriz/i.test(s)
 
 interface NF { empresa: Empresa; numero: string; data: string; cliente: string; situacao: string; valor: number }
-type NFRaw = Omit<NF, 'empresa'>
+
+/** Reconhece a empresa pela ABA (MM-UNIFORMES = Simples, MM-COMPANY = RPA); senão usa o botão. */
+function empresaDaAba(sheetName: string, fallback: Empresa): Empresa {
+  const n = normH(sheetName)
+  if (n.includes('UNIFORME')) return 'simples'
+  if (n.includes('COMPANY')) return 'rpa'
+  return fallback
+}
 
 /* ----------- leitor do relatório do Bling "Notas Fiscais Emitidas" -----------
  * Colunas: Número · Data emissão · Cliente · Situação · Valor. A última linha é
  * um "Total" (sem número) — ignorada por não ter número. Lê todas as abas. */
-async function parseBlingNF(file: File): Promise<NFRaw[]> {
+async function parseBlingNF(file: File, fallback: Empresa): Promise<NF[]> {
   const XLSX = await import('xlsx')
   const buf = await file.arrayBuffer()
   const wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellDates: true })
-  const out: NFRaw[] = []
+  const out: NF[] = []
   for (const sn of wb.SheetNames) {
     const aoa = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sn], { header: 1, raw: true, defval: '' })
     let hi = -1
@@ -89,6 +96,7 @@ async function parseBlingNF(file: File): Promise<NFRaw[]> {
       }
     }
     if (hi < 0) continue
+    const empresa = empresaDaAba(sn, fallback)
     const get = (row: unknown[], i: number) => (i >= 0 ? row[i] : '')
     for (let r = hi + 1; r < aoa.length; r++) {
       const row = aoa[r] as unknown[]
@@ -97,6 +105,7 @@ async function parseBlingNF(file: File): Promise<NFRaw[]> {
       if (!numero) continue // pula o rodapé "Total" e linhas vazias
       const vcell = get(row, col.valor)
       out.push({
+        empresa,
         numero,
         data: toISO(get(row, col.data)),
         cliente: (get(row, col.cliente) ?? '').toString().trim(),
@@ -249,29 +258,33 @@ function FaturamentoView() {
   }, [mode])
   useEffect(() => { carregar() }, [carregar])
 
-  async function handleFile(file: File, empresa: Empresa) {
+  async function handleFile(file: File, fallbackEmpresa: Empresa) {
     setErro(null); setAviso(null); setBusy(true)
     try {
-      const nfs = await parseBlingNF(file)
+      const nfs = await parseBlingNF(file, fallbackEmpresa)
       const validas = nfs.filter((n) => autorizada(n.situacao))
-      const total = validas.reduce((s, n) => s + n.valor, 0)
+      if (!validas.length) throw new Error('nenhuma nota autorizada (Emitida DANFE) no arquivo.')
+      // Substitui CADA empresa presente no arquivo (reconhecida pela aba, senão o botão).
+      const empresas = (['simples', 'rpa'] as Empresa[]).filter((e) => validas.some((n) => n.empresa === e))
+      const resumo = empresas.map((e) => { const rs = validas.filter((n) => n.empresa === e); return { e, n: rs.length, total: rs.reduce((s, r) => s + r.valor, 0) } })
       const ok = window.confirm(
-        `ATUALIZAR FATURAMENTO — ${EMP_LABEL[empresa].toUpperCase()}\n\n` +
-        `Reconheci ${validas.length} notas autorizadas (total R$ ${fmt2(total)})` +
-        `${nfs.length !== validas.length ? `, ignorando ${nfs.length - validas.length} não autorizadas` : ''}.\n` +
-        `Isto substitui SÓ a base da empresa "${EMP_LABEL[empresa]}". A outra empresa fica intacta.\n\nDeseja continuar?`,
+        `ATUALIZAR FATURAMENTO\n\nReconheci ${validas.length} notas autorizadas${nfs.length !== validas.length ? ` (ignorando ${nfs.length - validas.length} não autorizadas)` : ''}:\n` +
+        resumo.map((r) => `• ${EMP_LABEL[r.e]}: ${r.n} notas — R$ ${fmt2(r.total)}`).join('\n') +
+        `\n\nIsto substitui ${empresas.length > 1 ? 'as empresas acima' : `a empresa "${EMP_LABEL[empresas[0]]}"`}; as demais ficam intactas.\n\nDeseja continuar?`,
       )
       if (!ok) { setAviso('Atualização cancelada — a base atual foi mantida.'); setBusy(false); return }
       if (mode === 'supabase' && supabase) {
-        const payload = validas.map((n) => ({ empresa, numero: n.numero, data_emissao: n.data || null, cliente: n.cliente, situacao: n.situacao, valor: n.valor }))
-        const { error: eDel } = await supabase.from('fin_faturamento_nf').delete().eq('empresa', empresa)
-        if (eDel) throw new Error(eDel.message)
-        if (payload.length) { const { error } = await supabase.from('fin_faturamento_nf').insert(payload); if (error) throw new Error(error.message) }
+        for (const e of empresas) {
+          const { error: eDel } = await supabase.from('fin_faturamento_nf').delete().eq('empresa', e)
+          if (eDel) throw new Error(eDel.message)
+          const payload = validas.filter((n) => n.empresa === e).map((n) => ({ empresa: e, numero: n.numero, data_emissao: n.data || null, cliente: n.cliente, situacao: n.situacao, valor: n.valor }))
+          if (payload.length) { const { error } = await supabase.from('fin_faturamento_nf').insert(payload); if (error) throw new Error(error.message) }
+        }
         await carregar()
       } else {
-        setRows((prev) => [...prev.filter((r) => r.empresa !== empresa), ...validas.map((n) => ({ ...n, empresa }))])
+        setRows((prev) => [...prev.filter((r) => !empresas.includes(r.empresa)), ...validas])
       }
-      setAviso(`Faturamento da empresa "${EMP_LABEL[empresa]}" atualizado: ${validas.length} notas (R$ ${fmt2(total)}).`)
+      setAviso(`Atualizado — ${resumo.map((r) => `${EMP_LABEL[r.e]}: ${r.n} notas (R$ ${fmt2(r.total)})`).join(' · ')}.`)
     } catch (e) {
       setErro(`Não consegui ler a planilha: ${(e as Error).message}`)
     } finally { setBusy(false) }
@@ -417,8 +430,8 @@ function FaturamentoView() {
         )}
         {isAdmin && (
           <SecaoPainel titulo="Atualizar base (Bling · NF emitidas)">
-            <button onClick={() => fileSimplesRef.current?.click()} disabled={busy} style={{ color: COR_SIMPLES }} className="w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-[13px] font-bold shadow-card transition hover:bg-paper disabled:opacity-50" title="Enviar o relatório de NF emitidas da empresa do Simples (aba MM-UNIFORMES). Substitui só o Simples.">{busy ? 'Processando…' : '↑ Base do Simples'}</button>
-            <button onClick={() => fileRpaRef.current?.click()} disabled={busy} style={{ color: COR_RPA }} className="w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-[13px] font-bold shadow-card transition hover:bg-paper disabled:opacity-50" title="Enviar o relatório de NF emitidas da empresa do RPA (aba MM-COMPANY). Substitui só o RPA.">{busy ? 'Processando…' : '↑ Base do RPA'}</button>
+            <button onClick={() => fileSimplesRef.current?.click()} disabled={busy} style={{ color: COR_SIMPLES }} className="w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-[13px] font-bold shadow-card transition hover:bg-paper disabled:opacity-50" title="Suba o relatório de NF emitidas do Bling: o arquivo só do Simples OU o combinado com as 2 abas (reconhece a empresa pela aba).">{busy ? 'Processando…' : '↑ Base do Simples'}</button>
+            <button onClick={() => fileRpaRef.current?.click()} disabled={busy} style={{ color: COR_RPA }} className="w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-[13px] font-bold shadow-card transition hover:bg-paper disabled:opacity-50" title="Suba o relatório de NF emitidas do Bling: o arquivo só do RPA OU o combinado com as 2 abas (reconhece a empresa pela aba).">{busy ? 'Processando…' : '↑ Base do RPA'}</button>
             <GuiaUpload {...GUIA_FATURAMENTO_BLING} className="w-full justify-center" />
           </SecaoPainel>
         )}
