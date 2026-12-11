@@ -9,6 +9,7 @@ import { Caixa } from '../pages/financeiro/Caixa'
 import { CaixaProjetado } from '../pages/financeiro/CaixaProjetado'
 import { CaixaOrcado } from '../pages/financeiro/CaixaOrcado'
 import { FaturamentoOmie } from '../pages/financeiro/FaturamentoOmie'
+import { FaturamentoBling } from '../pages/financeiro/FaturamentoBling'
 import { FluxoProducao } from '../pages/operacoes/FluxoProducao'
 import { OrdensProducao } from '../pages/operacoes/OrdensProducao'
 import { Acompanhamento } from '../pages/operacoes/Acompanhamento'
@@ -270,6 +271,8 @@ const TODAS_FRENTES: Frente[] = [
       { slug: 'caixa-orcado', label: 'Fluxo de Caixa Orçado', icon: icCaixaProjetado, element: <CaixaOrcado />, optIn: true },
       // Faturamento por Produto (Kanudos) — fonte Omie. optIn aditivo via VITE_MODULES_EXTRA="faturamento-omie".
       { slug: 'faturamento-omie', label: 'Faturamento', icon: icFaturamento, element: <FaturamentoOmie />, optIn: true },
+      // Faturamento por NF (MM) — fonte Bling (2 empresas: Simples/RPA). optIn aditivo via VITE_MODULES_EXTRA="faturamento-bling".
+      { slug: 'faturamento-bling', label: 'Faturamento', icon: icFaturamento, element: <FaturamentoBling />, optIn: true },
       // Cadastros (Clientes/CNPJs/Sócios) — sob demanda, admin-only (dados pessoais dos sócios).
       { slug: 'cad-clientes-emp', label: 'Clientes', grupo: 'Cadastros', icon: icCadClientesEmpresas, element: <CadastroClientes />, optIn: true, podeVer: (role) => role === 'admin' },
       { slug: 'dre', label: 'DRE', icon: icDre, element: <Dre /> },
