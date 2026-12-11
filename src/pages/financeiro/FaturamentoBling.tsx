@@ -5,6 +5,7 @@ import { GuiaUpload } from '../../components/GuiaUpload'
 import { GUIA_FATURAMENTO_BLING } from '../../components/guiasUpload'
 import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
 import { BarraModulo, AcoesModulo } from '../../components/BarraModulo'
+import { CLIENT } from '../../config/client'
 import { resolveColor, resolvePalette } from '../../lib/chartPalette'
 
 /* ==================================================================== *
@@ -12,16 +13,22 @@ import { resolveColor, resolvePalette } from '../../lib/chartPalette'
  *  Duas empresas: 'rpa' (aba MM-COMPANY) e 'simples' (aba MM-UNIFORMES),
  *  subidas uma de cada vez (um botão por empresa). Conta só autorizadas.
  *  Tabela no Supabase da MM: fin_faturamento_nf. Escrita: só admin.
+ *  Layout Power BI: aba "Indicadores" cabe 100% na tela; aba "Lista" rola.
  * ==================================================================== */
 
 type Empresa = 'simples' | 'rpa'
+type Aba = 'indicadores' | 'lista'
 const EMP_LABEL: Record<Empresa, string> = { simples: 'Simples', rpa: 'RPA' }
-/** Aba do Bling → empresa (informativo; na prática o botão define a empresa). */
 
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez']
-const COR_TOTAL = resolveColor('VITE_CHART_POSITIVO', 'rgb(var(--brand))')
-const COR_RPA = '#1901e0'
-const COR_SIMPLES = '#16a34a'
+
+// Paleta moderna — padrão MC Distribuidora (degradê quente laranja → amarelo).
+const MARCA = CLIENT.brand || '#FB5403'
+const COR_TOTAL = resolveColor('VITE_CHART_POSITIVO', MARCA) // barras de faturamento (cor da marca)
+const COR_RPA = '#FB5403' // laranja MC/MM
+const COR_SIMPLES = '#17B890' // verde-água moderno (contraste com o laranja)
+const COR_NEUTRA = '#64748B'
+const PAL_QUENTE = resolvePalette(['#F5390A', '#FB5403', '#FD7E14', '#FE9F2E', '#FFBF4D', '#FFD466', '#FFE38C'])
 
 const pad2 = (n: number) => `${n < 10 ? '0' : ''}${n}`
 function fmt2(v: number) { return v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }
@@ -119,19 +126,24 @@ async function parseBlingNF(file: File, fallback: Empresa): Promise<NF[]> {
 }
 
 /* ------------------------------ componentes base ------------------------------ */
-function Kpi({ lbl, valor, foot, cor }: { lbl: string; valor: string; foot?: string; cor?: string }) {
+function KpiChip({ cor, lbl, valor, foot }: { cor: string; lbl: string; valor: string; foot?: string }) {
   return (
-    <div className="rounded-xl border border-line bg-surface p-3.5 shadow-card">
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">{lbl}</div>
-      <div className="mt-1 text-[20px] font-bold tabular-nums" style={{ color: cor ?? '#1b1815' }}>{valor}</div>
-      {foot && <div className="mt-0.5 text-[11px] text-muted">{foot}</div>}
+    <div className="flex items-start gap-2.5 rounded-xl border border-line bg-surface px-3 py-2.5 shadow-card">
+      <span className="mt-0.5 grid h-8 w-8 flex-none place-items-center rounded-lg" style={{ background: `color-mix(in srgb, ${cor} 16%, white)` }}>
+        <span className="h-2.5 w-2.5 rounded-full" style={{ background: cor }} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[10px] font-bold uppercase tracking-wider text-muted">{lbl}</div>
+        <div className="mt-0.5 text-[17px] font-extrabold leading-tight tabular-nums text-ink">{valor}</div>
+        {foot && <div className="truncate text-[10px] text-muted">{foot}</div>}
+      </div>
     </div>
   )
 }
 function Tile({ titulo, className, children }: { titulo: string; className?: string; children: ReactNode }) {
   return (
     <div className={`flex min-h-0 flex-col rounded-xl border border-line bg-surface p-3 shadow-card ${className ?? ''}`}>
-      <h3 className="mb-1 flex-none text-[12px] font-bold text-ink">{titulo}</h3>
+      <h3 className="mb-1.5 flex-none text-[12px] font-bold text-ink">{titulo}</h3>
       <div className="relative min-h-0 flex-1">{children}</div>
     </div>
   )
@@ -179,7 +191,7 @@ function BarrasMes({ serie }: { serie: { label: string; valor: number }[] }) {
           const x = PADL + i * bw, top = y(p.valor)
           return (
             <g key={i}>
-              <rect x={x + bw * 0.15} y={top} width={bw * 0.7} height={Math.max(0, H - PADB - top)} rx={2} fill={COR_TOTAL} opacity={0.85}><title>{`${p.label}\n${reais(p.valor)}`}</title></rect>
+              <rect x={x + bw * 0.15} y={top} width={bw * 0.7} height={Math.max(0, H - PADB - top)} rx={2} fill={COR_TOTAL} opacity={0.9}><title>{`${p.label}\n${reais(p.valor)}`}</title></rect>
               <text x={x + bw / 2} y={H - 6} textAnchor="middle" fontSize={10} fill="#666">{p.label}</text>
             </g>
           )
@@ -201,14 +213,14 @@ function DonutEmpresa({ itens }: { itens: { nome: string; valor: number; cor: st
   })
   return (
     <div className="flex h-full flex-col items-center gap-2">
-      <div className="flex-none" style={{ height: 'min(58%, 190px)', aspectRatio: '1 / 1' }}>
+      <div className="flex-none" style={{ height: 'min(60%, 200px)', aspectRatio: '1 / 1' }}>
         <svg viewBox={`0 0 ${size} ${size}`} width="100%" height="100%">
           {segs}
           <text x={cxy} y={cxy - 3} textAnchor="middle" fontSize={11} fill="#64748B">Faturamento</text>
           <text x={cxy} y={cxy + 14} textAnchor="middle" fontSize={14} fontWeight={700} fill={COR_TOTAL}>{fmtCompacto(total)}</text>
         </svg>
       </div>
-      <div className="flex w-full flex-col gap-0.5">
+      <div className="flex w-full flex-col gap-1">
         {itens.map((d, i) => (
           <div key={i} className="flex items-center gap-1.5 text-[11px]">
             <span className="inline-block h-2.5 w-2.5 flex-none rounded-sm" style={{ background: d.cor }} />
@@ -222,7 +234,78 @@ function DonutEmpresa({ itens }: { itens: { nome: string; valor: number; cor: st
   )
 }
 
-const PAL = resolvePalette(['#5a6be0', '#16b8a6', '#e7a13a', '#7a6cf0', '#22a7c4', '#d65b98', '#e5484d', '#64748b'])
+/** Ranking dos maiores clientes como LISTA (nº, nome, barra quente, valor, %). Preenche a altura. */
+function RankingClientes({ itens, total }: { itens: { nome: string; valor: number }[]; total: number }) {
+  if (!itens.length) return <p className="grid h-full place-items-center text-[12px] text-muted">Sem clientes no período.</p>
+  const max = itens[0].valor || 1
+  return (
+    <div className="flex h-full flex-col">
+      {itens.map((c, i) => (
+        <div key={c.nome} className="flex min-h-0 flex-1 items-center gap-2 text-[11px]">
+          <span className="w-4 flex-none text-right font-semibold tabular-nums text-muted">{i + 1}</span>
+          <span className="w-[34%] flex-none truncate text-ink" title={c.nome}>{c.nome}</span>
+          <div className="hidden h-3 flex-1 overflow-hidden rounded-full bg-paper sm:block">
+            <div className="h-full rounded-full" style={{ width: `${(c.valor / max) * 100}%`, background: PAL_QUENTE[i % PAL_QUENTE.length], minWidth: 2 }} />
+          </div>
+          <span className="w-[78px] flex-none text-right font-semibold tabular-nums text-ink">{fmtCompacto(c.valor)}</span>
+          <span className="w-9 flex-none text-right tabular-nums text-muted">{total ? Math.round((c.valor / total) * 100) : 0}%</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/* ------- painel de indicadores: mede a altura e cabe 100% na tela (sem scroll) ------- */
+function PainelIndicadores({
+  kpis, porMes, ranking, recalcKey,
+}: {
+  kpis: { total: number; n: number; ticket: number; simples: number; rpa: number }
+  porMes: { label: string; valor: number }[]
+  ranking: { nome: string; valor: number }[]
+  recalcKey: string
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const [altura, setAltura] = useState<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    let raf = 0
+    function calc() {
+      const el = wrapRef.current; if (!el) return
+      const top = el.getBoundingClientRect().top
+      const disponivel = window.innerHeight - top - 24
+      setAltura(Math.max(430, Math.min(disponivel, window.innerHeight)))
+    }
+    calc()
+    raf = requestAnimationFrame(calc)
+    window.addEventListener('resize', calc)
+    return () => { cancelAnimationFrame(raf); window.removeEventListener('resize', calc) }
+  }, [recalcKey])
+
+  const pct = (v: number) => (kpis.total ? `${Math.round((v / kpis.total) * 100)}% do total` : undefined)
+
+  return (
+    <div ref={wrapRef} style={{ height: altura, overflow: 'hidden' }} className="flex flex-col gap-2">
+      <div className="grid flex-none grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+        <KpiChip cor={COR_TOTAL} lbl="Faturamento total" valor={reais(kpis.total)} foot={`${fmt0(kpis.n)} notas autorizadas`} />
+        <KpiChip cor={COR_SIMPLES} lbl="Simples" valor={reais(kpis.simples)} foot={pct(kpis.simples)} />
+        <KpiChip cor={COR_RPA} lbl="RPA" valor={reais(kpis.rpa)} foot={pct(kpis.rpa)} />
+        <KpiChip cor={COR_NEUTRA} lbl="Ticket médio" valor={reais(kpis.ticket)} foot="por nota" />
+        <KpiChip cor={COR_NEUTRA} lbl="Nº de notas" valor={fmt0(kpis.n)} foot="no período" />
+      </div>
+
+      <div className="grid min-h-0 flex-1 grid-cols-12 grid-rows-2 gap-2">
+        <Tile className="col-span-12 lg:col-span-5 lg:row-span-2" titulo="Faturamento por mês">
+          {porMes.length ? <BarrasMes serie={porMes} /> : <p className="grid h-full place-items-center text-sm text-muted">Sem notas no período.</p>}
+        </Tile>
+        <Tile className="col-span-12 lg:col-span-3 lg:row-span-2" titulo="Por empresa">
+          <DonutEmpresa itens={[{ nome: 'Simples', valor: kpis.simples, cor: COR_SIMPLES }, { nome: 'RPA', valor: kpis.rpa, cor: COR_RPA }]} />
+        </Tile>
+        <Tile className="col-span-12 lg:col-span-4 lg:row-span-2" titulo="Maiores clientes (top 10)">
+          <RankingClientes itens={ranking} total={kpis.total} />
+        </Tile>
+      </div>
+    </div>
+  )
+}
 
 /* ============================== componente ============================== */
 function FaturamentoView() {
@@ -237,6 +320,7 @@ function FaturamentoView() {
   const fileSimplesRef = useRef<HTMLInputElement>(null)
   const fileRpaRef = useRef<HTMLInputElement>(null)
 
+  const [aba, setAba] = useState<Aba>('indicadores')
   const [de, setDe] = useState('')
   const [ate, setAte] = useState('')
   const [empresaFiltro, setEmpresaFiltro] = useState<Empresa | 'todas'>('todas')
@@ -323,12 +407,27 @@ function FaturamentoView() {
 
   const filtrosAtivos = (empresaFiltro !== 'todas' ? 1 : 0) + ((de || ate) ? 1 : 0)
   const vazio = !loading && rows.length === 0
-  const maxRank = Math.max(1, ...ranking.map((r) => r.valor))
+  const recalcKey = `${aba}|${!!erro}|${!!aviso}|${de}|${ate}|${empresaFiltro}`
+
+  const abas: { id: Aba; label: string }[] = [{ id: 'indicadores', label: 'Indicadores' }, { id: 'lista', label: 'Lista' }]
+  const tabs = (
+    <div className="flex items-center gap-0.5 rounded-lg bg-paper p-0.5">
+      {abas.map((t) => (
+        <button
+          key={t.id}
+          onClick={() => setAba(t.id)}
+          className={`rounded-md px-3 py-1 text-[13px] font-semibold transition ${aba === t.id ? 'bg-ink text-white shadow-sm' : 'text-muted hover:text-ink'}`}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  )
 
   if (loading) return <div className="grid place-items-center py-24 text-sm text-muted">Carregando faturamento…</div>
 
   return (
-    <BarraModulo left={<span className="text-sm font-semibold text-ink">Faturamento</span>}>
+    <BarraModulo left={tabs}>
       <AcoesModulo><BotaoOpcoes onClick={() => setPainelAberto(true)} ativos={filtrosAtivos} /></AcoesModulo>
       <input ref={fileSimplesRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f, 'simples'); e.target.value = '' }} />
       <input ref={fileRpaRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f, 'rpa'); e.target.value = '' }} />
@@ -344,65 +443,34 @@ function FaturamentoView() {
               : 'Assim que um administrador subir as bases do Bling, os indicadores aparecerão aqui.'}
           </p>
         </div>
+      ) : aba === 'indicadores' ? (
+        <PainelIndicadores kpis={kpis} porMes={porMes} ranking={ranking} recalcKey={recalcKey} />
       ) : (
-        <div className="flex flex-col gap-3">
-          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-            <Kpi lbl="Faturamento total" valor={reais(kpis.total)} foot={`${fmt0(kpis.n)} notas`} cor={COR_TOTAL} />
-            <Kpi lbl="Simples" valor={reais(kpis.simples)} foot={kpis.total ? `${Math.round((kpis.simples / kpis.total) * 100)}% do total` : undefined} cor={COR_SIMPLES} />
-            <Kpi lbl="RPA" valor={reais(kpis.rpa)} foot={kpis.total ? `${Math.round((kpis.rpa / kpis.total) * 100)}% do total` : undefined} cor={COR_RPA} />
-            <Kpi lbl="Ticket médio" valor={reais(kpis.ticket)} foot="por nota" />
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-            <Tile titulo="Faturamento por mês" className="lg:col-span-2" >
-              <div className="h-[260px]">{porMes.length ? <BarrasMes serie={porMes} /> : <p className="grid h-full place-items-center text-sm text-muted">Sem notas no período.</p>}</div>
-            </Tile>
-            <Tile titulo="Por empresa">
-              <div className="h-[260px]"><DonutEmpresa itens={[{ nome: 'Simples', valor: kpis.simples, cor: COR_SIMPLES }, { nome: 'RPA', valor: kpis.rpa, cor: COR_RPA }]} /></div>
-            </Tile>
-          </div>
-
-          <Tile titulo="Ranking de clientes (top 10)">
-            {ranking.length === 0 ? <p className="py-6 text-center text-sm text-muted">Sem dados.</p> : (
-              <div className="flex flex-col gap-1.5 py-1">
-                {ranking.map((r, i) => (
-                  <div key={r.nome} className="flex items-center gap-2 text-[12px]">
-                    <span className="w-4 flex-none text-right text-muted">{i + 1}</span>
-                    <span className="min-w-0 flex-1 truncate text-ink" title={r.nome}>{r.nome}</span>
-                    <div className="hidden h-2 w-40 flex-none overflow-hidden rounded-full bg-paper sm:block"><div className="h-full rounded-full" style={{ width: `${(r.valor / maxRank) * 100}%`, background: PAL[i % PAL.length] }} /></div>
-                    <span className="w-28 flex-none text-right font-semibold tabular-nums text-ink">{reais(r.valor)}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Tile>
-
-          <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-card">
-            <table className="w-full text-left text-[12px]">
-              <thead>
-                <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
-                  <th className="px-3 py-2 font-semibold">Empresa</th>
-                  <th className="px-3 py-2 font-semibold">Nº NF</th>
-                  <th className="px-3 py-2 font-semibold">Emissão</th>
-                  <th className="px-3 py-2 font-semibold">Cliente</th>
-                  <th className="px-3 py-2 text-right font-semibold">Valor</th>
+        <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-card">
+          <table className="w-full text-left text-[12px]">
+            <thead>
+              <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
+                <th className="px-3 py-2 font-semibold">Empresa</th>
+                <th className="px-3 py-2 font-semibold">Nº NF</th>
+                <th className="px-3 py-2 font-semibold">Emissão</th>
+                <th className="px-3 py-2 font-semibold">Cliente</th>
+                <th className="px-3 py-2 text-right font-semibold">Valor</th>
+              </tr>
+            </thead>
+            <tbody className="tabular-nums">
+              {notasOrdenadas.slice(0, 500).map((n, i) => (
+                <tr key={i} className="border-b border-line/60 last:border-0 hover:bg-paper/50">
+                  <td className="px-3 py-1.5"><span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: n.empresa === 'rpa' ? '#ffece0' : '#d7f5ec', color: n.empresa === 'rpa' ? '#9a3412' : '#0f766e' }}>{EMP_LABEL[n.empresa]}</span></td>
+                  <td className="px-3 py-1.5 text-muted">{n.numero}</td>
+                  <td className="px-3 py-1.5 text-ink">{br(n.data)}</td>
+                  <td className="px-3 py-1.5 max-w-[320px] truncate text-ink" title={n.cliente}>{n.cliente || '—'}</td>
+                  <td className="px-3 py-1.5 text-right font-semibold text-ink">{fmt2(n.valor)}</td>
                 </tr>
-              </thead>
-              <tbody className="tabular-nums">
-                {notasOrdenadas.slice(0, 500).map((n, i) => (
-                  <tr key={i} className="border-b border-line/60 last:border-0 hover:bg-paper/50">
-                    <td className="px-3 py-1.5"><span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: n.empresa === 'rpa' ? '#eceaff' : '#dcfce7', color: n.empresa === 'rpa' ? '#2b1f9e' : '#166534' }}>{EMP_LABEL[n.empresa]}</span></td>
-                    <td className="px-3 py-1.5 text-muted">{n.numero}</td>
-                    <td className="px-3 py-1.5 text-ink">{br(n.data)}</td>
-                    <td className="px-3 py-1.5 max-w-[320px] truncate text-ink" title={n.cliente}>{n.cliente || '—'}</td>
-                    <td className="px-3 py-1.5 text-right font-semibold text-ink">{fmt2(n.valor)}</td>
-                  </tr>
-                ))}
-                {notasOrdenadas.length === 0 && <tr><td colSpan={5} className="px-3 py-8 text-center text-muted">Nenhuma nota com esses filtros.</td></tr>}
-              </tbody>
-            </table>
-            {notasOrdenadas.length > 500 && <p className="px-3 py-2 text-center text-[12px] text-muted">Mostrando as 500 mais recentes de {fmt0(notasOrdenadas.length)} notas.</p>}
-          </div>
+              ))}
+              {notasOrdenadas.length === 0 && <tr><td colSpan={5} className="px-3 py-8 text-center text-muted">Nenhuma nota com esses filtros.</td></tr>}
+            </tbody>
+          </table>
+          {notasOrdenadas.length > 500 && <p className="px-3 py-2 text-center text-[12px] text-muted">Mostrando as 500 mais recentes de {fmt0(notasOrdenadas.length)} notas.</p>}
         </div>
       )}
 
