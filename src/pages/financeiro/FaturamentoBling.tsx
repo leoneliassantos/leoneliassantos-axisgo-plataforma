@@ -1,0 +1,433 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { supabase, fetchAllRows } from '../../lib/supabase'
+import { useAuth } from '../../auth/AuthContext'
+import { GuiaUpload } from '../../components/GuiaUpload'
+import { GUIA_FATURAMENTO_BLING } from '../../components/guiasUpload'
+import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
+import { BarraModulo, AcoesModulo } from '../../components/BarraModulo'
+import { resolveColor, resolvePalette } from '../../lib/chartPalette'
+
+/* ==================================================================== *
+ *  Faturamento — MM Company (Notas Fiscais emitidas, Bling)
+ *  Duas empresas: 'rpa' (aba MM-COMPANY) e 'simples' (aba MM-UNIFORMES),
+ *  subidas uma de cada vez (um botão por empresa). Conta só autorizadas.
+ *  Tabela no Supabase da MM: fin_faturamento_nf. Escrita: só admin.
+ * ==================================================================== */
+
+type Empresa = 'simples' | 'rpa'
+const EMP_LABEL: Record<Empresa, string> = { simples: 'Simples', rpa: 'RPA' }
+/** Aba do Bling → empresa (informativo; na prática o botão define a empresa). */
+
+const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez']
+const COR_TOTAL = resolveColor('VITE_CHART_POSITIVO', 'rgb(var(--brand))')
+const COR_RPA = '#1901e0'
+const COR_SIMPLES = '#16a34a'
+
+const pad2 = (n: number) => `${n < 10 ? '0' : ''}${n}`
+function fmt2(v: number) { return v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }
+function fmt0(v: number) { return Math.round(v).toLocaleString('pt-BR', { maximumFractionDigits: 0 }) }
+function reais(v: number) { return `R$ ${fmt2(v)}` }
+function fmtCompacto(v: number) {
+  const s = v < 0 ? '-' : ''; const a = Math.abs(v)
+  if (a >= 1_000_000) return `${s}R$ ${(a / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi`
+  if (a >= 1_000) return `${s}R$ ${(a / 1_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil`
+  return `${s}R$ ${a.toLocaleString('pt-BR', { maximumFractionDigits: 0 })}`
+}
+function parseBR(s: string | number): number {
+  if (typeof s === 'number') return s
+  let t = (s || '').toString().trim().replace(/\s|R\$/g, '')
+  if (t === '') return 0
+  t = t.replace(/\./g, '').replace(',', '.')
+  const n = parseFloat(t); return isNaN(n) ? 0 : n
+}
+function toISO(v: unknown): string {
+  if (v instanceof Date && !isNaN(v.getTime())) return `${v.getFullYear()}-${pad2(v.getMonth() + 1)}-${pad2(v.getDate())}`
+  if (typeof v === 'number' && v > 0) {
+    const d = new Date(Math.round((v - 25569) * 86400 * 1000))
+    return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`
+  }
+  const s = (v ?? '').toString().trim()
+  let m = s.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$/)
+  if (m) { const y = m[3].length === 2 ? `20${m[3]}` : m[3]; return `${y}-${pad2(+m[2])}-${pad2(+m[1])}` }
+  m = s.match(/^(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})/)
+  if (m) return `${m[1]}-${pad2(+m[2])}-${pad2(+m[3])}`
+  return ''
+}
+const br = (iso: string) => (iso ? iso.split('-').reverse().join('/') : '—')
+const normH = (h: unknown) => (h ?? '').toString().toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim()
+/** Situação que conta no faturamento (autorizada). */
+const autorizada = (s: string) => /emitid|autoriz/i.test(s)
+
+interface NF { empresa: Empresa; numero: string; data: string; cliente: string; situacao: string; valor: number }
+type NFRaw = Omit<NF, 'empresa'>
+
+/* ----------- leitor do relatório do Bling "Notas Fiscais Emitidas" -----------
+ * Colunas: Número · Data emissão · Cliente · Situação · Valor. A última linha é
+ * um "Total" (sem número) — ignorada por não ter número. Lê todas as abas. */
+async function parseBlingNF(file: File): Promise<NFRaw[]> {
+  const XLSX = await import('xlsx')
+  const buf = await file.arrayBuffer()
+  const wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellDates: true })
+  const out: NFRaw[] = []
+  for (const sn of wb.SheetNames) {
+    const aoa = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sn], { header: 1, raw: true, defval: '' })
+    let hi = -1
+    let col: Record<string, number> = {}
+    for (let i = 0; i < Math.min(aoa.length, 12); i++) {
+      const hs = (aoa[i] as unknown[]).map(normH)
+      const iNum = hs.findIndex((h) => h.includes('NUMERO'))
+      const iVal = hs.findIndex((h) => h.includes('VALOR'))
+      if (iNum >= 0 && iVal >= 0) {
+        hi = i
+        col = {
+          numero: iNum, valor: iVal,
+          data: hs.findIndex((h) => h.includes('EMISS') || h.includes('DATA')),
+          cliente: hs.findIndex((h) => h.includes('CLIENTE')),
+          situacao: hs.findIndex((h) => h.includes('SITUA')),
+        }
+        break
+      }
+    }
+    if (hi < 0) continue
+    const get = (row: unknown[], i: number) => (i >= 0 ? row[i] : '')
+    for (let r = hi + 1; r < aoa.length; r++) {
+      const row = aoa[r] as unknown[]
+      if (!row) continue
+      const numero = (get(row, col.numero) ?? '').toString().trim()
+      if (!numero) continue // pula o rodapé "Total" e linhas vazias
+      const vcell = get(row, col.valor)
+      out.push({
+        numero,
+        data: toISO(get(row, col.data)),
+        cliente: (get(row, col.cliente) ?? '').toString().trim(),
+        situacao: (get(row, col.situacao) ?? '').toString().trim(),
+        valor: typeof vcell === 'number' ? vcell : parseBR(vcell as string),
+      })
+    }
+  }
+  if (!out.length) throw new Error('nenhuma NF encontrada. Confira se é o relatório "Notas Fiscais Emitidas" do Bling (colunas Número, Data emissão, Cliente, Situação, Valor).')
+  return out
+}
+
+/* ------------------------------ componentes base ------------------------------ */
+function Kpi({ lbl, valor, foot, cor }: { lbl: string; valor: string; foot?: string; cor?: string }) {
+  return (
+    <div className="rounded-xl border border-line bg-surface p-3.5 shadow-card">
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">{lbl}</div>
+      <div className="mt-1 text-[20px] font-bold tabular-nums" style={{ color: cor ?? '#1b1815' }}>{valor}</div>
+      {foot && <div className="mt-0.5 text-[11px] text-muted">{foot}</div>}
+    </div>
+  )
+}
+function Tile({ titulo, className, children }: { titulo: string; className?: string; children: ReactNode }) {
+  return (
+    <div className={`flex min-h-0 flex-col rounded-xl border border-line bg-surface p-3 shadow-card ${className ?? ''}`}>
+      <h3 className="mb-1 flex-none text-[12px] font-bold text-ink">{titulo}</h3>
+      <div className="relative min-h-0 flex-1">{children}</div>
+    </div>
+  )
+}
+function Alerta({ tipo, texto, onClose }: { tipo: 'erro' | 'ok'; texto: string; onClose: () => void }) {
+  const ok = tipo === 'ok'
+  return (
+    <div className="flex items-start gap-2 rounded-lg border px-3 py-2 text-[13px]" style={{ background: ok ? '#ecfdf5' : '#fef2f2', borderColor: ok ? '#a7f3d0' : '#fecaca', color: ok ? '#065f46' : '#991b1b' }}>
+      <span className="flex-1">{texto}</span>
+      <button onClick={onClose} className="font-bold opacity-60 hover:opacity-100">×</button>
+    </div>
+  )
+}
+function useMedido() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [dim, setDim] = useState({ w: 600, h: 220 })
+  useLayoutEffect(() => {
+    const el = ref.current; if (!el) return
+    const u = () => setDim({ w: Math.max(240, el.clientWidth), h: Math.max(120, el.clientHeight) })
+    u(); const raf = requestAnimationFrame(u)
+    const ro = new ResizeObserver(u); ro.observe(el)
+    return () => { cancelAnimationFrame(raf); ro.disconnect() }
+  }, [])
+  return { ref, dim }
+}
+
+/* --------------------------------- gráficos --------------------------------- */
+function BarrasMes({ serie }: { serie: { label: string; valor: number }[] }) {
+  const { ref, dim } = useMedido()
+  const { w: W, h: H } = dim
+  const PADL = 48, PADR = 10, PADT = 10, PADB = 22
+  const n = serie.length
+  const max = Math.max(1, ...serie.map((p) => p.valor))
+  const bw = n ? (W - PADL - PADR) / n : 0
+  const y = (v: number) => PADT + (1 - v / max) * (H - PADT - PADB)
+  const ticks = 3
+  return (
+    <div ref={ref} className="h-full w-full">
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: 'block' }}>
+        {Array.from({ length: ticks + 1 }, (_, i) => {
+          const v = (max * i) / ticks
+          return <g key={i}><line x1={PADL} x2={W - PADR} y1={y(v)} y2={y(v)} stroke="#ececec" /><text x={PADL - 6} y={y(v) + 3} textAnchor="end" fontSize={10} fill="#888">{fmtCompacto(v)}</text></g>
+        })}
+        {serie.map((p, i) => {
+          const x = PADL + i * bw, top = y(p.valor)
+          return (
+            <g key={i}>
+              <rect x={x + bw * 0.15} y={top} width={bw * 0.7} height={Math.max(0, H - PADB - top)} rx={2} fill={COR_TOTAL} opacity={0.85}><title>{`${p.label}\n${reais(p.valor)}`}</title></rect>
+              <text x={x + bw / 2} y={H - 6} textAnchor="middle" fontSize={10} fill="#666">{p.label}</text>
+            </g>
+          )
+        })}
+      </svg>
+    </div>
+  )
+}
+
+function DonutEmpresa({ itens }: { itens: { nome: string; valor: number; cor: string }[] }) {
+  const total = itens.reduce((s, i) => s + i.valor, 0)
+  if (!total) return <p className="grid h-full place-items-center text-sm text-muted">Sem faturamento no período.</p>
+  const size = 200, cxy = 100, r = 66, sw = 26, C = 2 * Math.PI * r
+  let off = 0
+  const segs = itens.filter((d) => d.valor > 0).map((d, i) => {
+    const len = (d.valor / total) * C
+    const el = <circle key={i} cx={cxy} cy={cxy} r={r} fill="none" stroke={d.cor} strokeWidth={sw} strokeDasharray={`${len} ${C - len}`} strokeDashoffset={-off} transform={`rotate(-90 ${cxy} ${cxy})`}><title>{`${d.nome}\n${reais(d.valor)}\n${Math.round((d.valor / total) * 100)}%`}</title></circle>
+    off += len; return el
+  })
+  return (
+    <div className="flex h-full flex-col items-center gap-2">
+      <div className="flex-none" style={{ height: 'min(58%, 190px)', aspectRatio: '1 / 1' }}>
+        <svg viewBox={`0 0 ${size} ${size}`} width="100%" height="100%">
+          {segs}
+          <text x={cxy} y={cxy - 3} textAnchor="middle" fontSize={11} fill="#64748B">Faturamento</text>
+          <text x={cxy} y={cxy + 14} textAnchor="middle" fontSize={14} fontWeight={700} fill={COR_TOTAL}>{fmtCompacto(total)}</text>
+        </svg>
+      </div>
+      <div className="flex w-full flex-col gap-0.5">
+        {itens.map((d, i) => (
+          <div key={i} className="flex items-center gap-1.5 text-[11px]">
+            <span className="inline-block h-2.5 w-2.5 flex-none rounded-sm" style={{ background: d.cor }} />
+            <span className="min-w-0 flex-1 truncate text-ink">{d.nome}</span>
+            <span className="flex-none font-semibold tabular-nums text-ink">{reais(d.valor)}</span>
+            <span className="w-9 flex-none text-right tabular-nums text-muted">{total ? Math.round((d.valor / total) * 100) : 0}%</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+const PAL = resolvePalette(['#5a6be0', '#16b8a6', '#e7a13a', '#7a6cf0', '#22a7c4', '#d65b98', '#e5484d', '#64748b'])
+
+/* ============================== componente ============================== */
+function FaturamentoView() {
+  const { user, mode } = useAuth()
+  const isAdmin = user?.role === 'admin'
+
+  const [rows, setRows] = useState<NF[]>([])
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [erro, setErro] = useState<string | null>(null)
+  const [aviso, setAviso] = useState<string | null>(null)
+  const fileSimplesRef = useRef<HTMLInputElement>(null)
+  const fileRpaRef = useRef<HTMLInputElement>(null)
+
+  const [de, setDe] = useState('')
+  const [ate, setAte] = useState('')
+  const [empresaFiltro, setEmpresaFiltro] = useState<Empresa | 'todas'>('todas')
+  const [painelAberto, setPainelAberto] = useState(false)
+
+  const carregar = useCallback(async () => {
+    setLoading(true); setErro(null)
+    if (mode !== 'supabase' || !supabase) { setLoading(false); return }
+    type L = { empresa: string; numero: string | null; data_emissao: string | null; cliente: string | null; situacao: string | null; valor: number | string | null }
+    const res = await fetchAllRows<L>((from, to) =>
+      supabase!.from('fin_faturamento_nf').select('empresa, numero, data_emissao, cliente, situacao, valor').order('data_emissao', { ascending: false }).order('id').range(from, to))
+    if (res.error) { setErro('Não foi possível carregar o Faturamento. Verifique se a tabela foi criada (fin-faturamento-bling.sql).'); setLoading(false); return }
+    setRows((res.data).map((r) => ({
+      empresa: (r.empresa === 'simples' ? 'simples' : 'rpa') as Empresa,
+      numero: (r.numero ?? '').toString(), data: (r.data_emissao ?? '').toString().slice(0, 10),
+      cliente: (r.cliente ?? '').toString(), situacao: (r.situacao ?? '').toString(), valor: Number(r.valor) || 0,
+    })))
+    setLoading(false)
+  }, [mode])
+  useEffect(() => { carregar() }, [carregar])
+
+  async function handleFile(file: File, empresa: Empresa) {
+    setErro(null); setAviso(null); setBusy(true)
+    try {
+      const nfs = await parseBlingNF(file)
+      const validas = nfs.filter((n) => autorizada(n.situacao))
+      const total = validas.reduce((s, n) => s + n.valor, 0)
+      const ok = window.confirm(
+        `ATUALIZAR FATURAMENTO — ${EMP_LABEL[empresa].toUpperCase()}\n\n` +
+        `Reconheci ${validas.length} notas autorizadas (total R$ ${fmt2(total)})` +
+        `${nfs.length !== validas.length ? `, ignorando ${nfs.length - validas.length} não autorizadas` : ''}.\n` +
+        `Isto substitui SÓ a base da empresa "${EMP_LABEL[empresa]}". A outra empresa fica intacta.\n\nDeseja continuar?`,
+      )
+      if (!ok) { setAviso('Atualização cancelada — a base atual foi mantida.'); setBusy(false); return }
+      if (mode === 'supabase' && supabase) {
+        const payload = validas.map((n) => ({ empresa, numero: n.numero, data_emissao: n.data || null, cliente: n.cliente, situacao: n.situacao, valor: n.valor }))
+        const { error: eDel } = await supabase.from('fin_faturamento_nf').delete().eq('empresa', empresa)
+        if (eDel) throw new Error(eDel.message)
+        if (payload.length) { const { error } = await supabase.from('fin_faturamento_nf').insert(payload); if (error) throw new Error(error.message) }
+        await carregar()
+      } else {
+        setRows((prev) => [...prev.filter((r) => r.empresa !== empresa), ...validas.map((n) => ({ ...n, empresa }))])
+      }
+      setAviso(`Faturamento da empresa "${EMP_LABEL[empresa]}" atualizado: ${validas.length} notas (R$ ${fmt2(total)}).`)
+    } catch (e) {
+      setErro(`Não consegui ler a planilha: ${(e as Error).message}`)
+    } finally { setBusy(false) }
+  }
+
+  // só autorizadas + filtros de período/empresa
+  const nfs = useMemo(() => rows.filter((r) =>
+    autorizada(r.situacao) &&
+    (empresaFiltro === 'todas' || r.empresa === empresaFiltro) &&
+    (!de || (r.data && r.data >= de)) &&
+    (!ate || (r.data && r.data <= ate)),
+  ), [rows, empresaFiltro, de, ate])
+
+  const kpis = useMemo(() => {
+    const total = nfs.reduce((s, n) => s + n.valor, 0)
+    const porEmp: Record<Empresa, number> = { simples: 0, rpa: 0 }
+    for (const n of nfs) porEmp[n.empresa] += n.valor
+    return { total, n: nfs.length, ticket: nfs.length ? total / nfs.length : 0, simples: porEmp.simples, rpa: porEmp.rpa }
+  }, [nfs])
+
+  const porMes = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const n of nfs) { if (!n.data) continue; const k = n.data.slice(0, 7); m.set(k, (m.get(k) || 0) + n.valor) }
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => {
+      const [y, mo] = k.split('-').map(Number); return { label: `${MESES[mo - 1]}/${String(y).slice(2)}`, valor: v }
+    })
+  }, [nfs])
+
+  const ranking = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const n of nfs) { const c = n.cliente || '(sem cliente)'; m.set(c, (m.get(c) || 0) + n.valor) }
+    return [...m.entries()].map(([nome, valor]) => ({ nome, valor })).sort((a, b) => b.valor - a.valor).slice(0, 10)
+  }, [nfs])
+
+  const notasOrdenadas = useMemo(() => [...nfs].sort((a, b) => b.data.localeCompare(a.data) || b.valor - a.valor), [nfs])
+
+  const filtrosAtivos = (empresaFiltro !== 'todas' ? 1 : 0) + ((de || ate) ? 1 : 0)
+  const vazio = !loading && rows.length === 0
+  const maxRank = Math.max(1, ...ranking.map((r) => r.valor))
+
+  if (loading) return <div className="grid place-items-center py-24 text-sm text-muted">Carregando faturamento…</div>
+
+  return (
+    <BarraModulo left={<span className="text-sm font-semibold text-ink">Faturamento</span>}>
+      <AcoesModulo><BotaoOpcoes onClick={() => setPainelAberto(true)} ativos={filtrosAtivos} /></AcoesModulo>
+      <input ref={fileSimplesRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f, 'simples'); e.target.value = '' }} />
+      <input ref={fileRpaRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f, 'rpa'); e.target.value = '' }} />
+
+      {erro && <Alerta tipo="erro" texto={erro} onClose={() => setErro(null)} />}
+      {aviso && <Alerta tipo="ok" texto={aviso} onClose={() => setAviso(null)} />}
+
+      {vazio ? (
+        <div className="grid place-items-center gap-2 rounded-2xl border border-dashed border-line bg-surface/60 px-6 py-16 text-center">
+          <p className="font-serif text-lg text-ink">O faturamento ainda não foi carregado.</p>
+          <p className="max-w-md text-sm text-muted">
+            {isAdmin ? 'Abra Opções → Atualizar base e suba o relatório de Notas Fiscais Emitidas do Bling de cada empresa (Simples e RPA).'
+              : 'Assim que um administrador subir as bases do Bling, os indicadores aparecerão aqui.'}
+          </p>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+            <Kpi lbl="Faturamento total" valor={reais(kpis.total)} foot={`${fmt0(kpis.n)} notas`} cor={COR_TOTAL} />
+            <Kpi lbl="Simples" valor={reais(kpis.simples)} foot={kpis.total ? `${Math.round((kpis.simples / kpis.total) * 100)}% do total` : undefined} cor={COR_SIMPLES} />
+            <Kpi lbl="RPA" valor={reais(kpis.rpa)} foot={kpis.total ? `${Math.round((kpis.rpa / kpis.total) * 100)}% do total` : undefined} cor={COR_RPA} />
+            <Kpi lbl="Ticket médio" valor={reais(kpis.ticket)} foot="por nota" />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+            <Tile titulo="Faturamento por mês" className="lg:col-span-2" >
+              <div className="h-[260px]">{porMes.length ? <BarrasMes serie={porMes} /> : <p className="grid h-full place-items-center text-sm text-muted">Sem notas no período.</p>}</div>
+            </Tile>
+            <Tile titulo="Por empresa">
+              <div className="h-[260px]"><DonutEmpresa itens={[{ nome: 'Simples', valor: kpis.simples, cor: COR_SIMPLES }, { nome: 'RPA', valor: kpis.rpa, cor: COR_RPA }]} /></div>
+            </Tile>
+          </div>
+
+          <Tile titulo="Ranking de clientes (top 10)">
+            {ranking.length === 0 ? <p className="py-6 text-center text-sm text-muted">Sem dados.</p> : (
+              <div className="flex flex-col gap-1.5 py-1">
+                {ranking.map((r, i) => (
+                  <div key={r.nome} className="flex items-center gap-2 text-[12px]">
+                    <span className="w-4 flex-none text-right text-muted">{i + 1}</span>
+                    <span className="min-w-0 flex-1 truncate text-ink" title={r.nome}>{r.nome}</span>
+                    <div className="hidden h-2 w-40 flex-none overflow-hidden rounded-full bg-paper sm:block"><div className="h-full rounded-full" style={{ width: `${(r.valor / maxRank) * 100}%`, background: PAL[i % PAL.length] }} /></div>
+                    <span className="w-28 flex-none text-right font-semibold tabular-nums text-ink">{reais(r.valor)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Tile>
+
+          <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-card">
+            <table className="w-full text-left text-[12px]">
+              <thead>
+                <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
+                  <th className="px-3 py-2 font-semibold">Empresa</th>
+                  <th className="px-3 py-2 font-semibold">Nº NF</th>
+                  <th className="px-3 py-2 font-semibold">Emissão</th>
+                  <th className="px-3 py-2 font-semibold">Cliente</th>
+                  <th className="px-3 py-2 text-right font-semibold">Valor</th>
+                </tr>
+              </thead>
+              <tbody className="tabular-nums">
+                {notasOrdenadas.slice(0, 500).map((n, i) => (
+                  <tr key={i} className="border-b border-line/60 last:border-0 hover:bg-paper/50">
+                    <td className="px-3 py-1.5"><span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: n.empresa === 'rpa' ? '#eceaff' : '#dcfce7', color: n.empresa === 'rpa' ? '#2b1f9e' : '#166534' }}>{EMP_LABEL[n.empresa]}</span></td>
+                    <td className="px-3 py-1.5 text-muted">{n.numero}</td>
+                    <td className="px-3 py-1.5 text-ink">{br(n.data)}</td>
+                    <td className="px-3 py-1.5 max-w-[320px] truncate text-ink" title={n.cliente}>{n.cliente || '—'}</td>
+                    <td className="px-3 py-1.5 text-right font-semibold text-ink">{fmt2(n.valor)}</td>
+                  </tr>
+                ))}
+                {notasOrdenadas.length === 0 && <tr><td colSpan={5} className="px-3 py-8 text-center text-muted">Nenhuma nota com esses filtros.</td></tr>}
+              </tbody>
+            </table>
+            {notasOrdenadas.length > 500 && <p className="px-3 py-2 text-center text-[12px] text-muted">Mostrando as 500 mais recentes de {fmt0(notasOrdenadas.length)} notas.</p>}
+          </div>
+        </div>
+      )}
+
+      <PainelOpcoes aberto={painelAberto} onClose={() => setPainelAberto(false)}>
+        {!vazio && (
+          <SecaoPainel titulo="Filtros">
+            <div>
+              <p className="mb-1.5 text-[12px] font-medium text-muted">Período (emissão)</p>
+              <div className="flex items-center gap-1.5">
+                <input type="date" value={de} onChange={(e) => setDe(e.target.value)} className="rounded-md border border-line bg-white px-2 py-1.5 text-[13px] text-ink outline-none focus:border-ink/40" />
+                <span className="text-[12px] text-muted">até</span>
+                <input type="date" value={ate} onChange={(e) => setAte(e.target.value)} className="rounded-md border border-line bg-white px-2 py-1.5 text-[13px] text-ink outline-none focus:border-ink/40" />
+              </div>
+              {(de || ate) && <button onClick={() => { setDe(''); setAte('') }} className="mt-1.5 text-[12px] font-semibold text-brand hover:underline">Todo o período</button>}
+            </div>
+            <div>
+              <p className="mb-1.5 text-[12px] font-medium text-muted">Empresa</p>
+              <select value={empresaFiltro} onChange={(e) => setEmpresaFiltro(e.target.value as Empresa | 'todas')} className="w-full rounded-md border border-line bg-white px-2 py-1.5 text-[13px] text-ink outline-none focus:border-ink/40">
+                <option value="todas">Todas</option>
+                <option value="simples">Simples</option>
+                <option value="rpa">RPA</option>
+              </select>
+            </div>
+          </SecaoPainel>
+        )}
+        {isAdmin && (
+          <SecaoPainel titulo="Atualizar base (Bling · NF emitidas)">
+            <button onClick={() => fileSimplesRef.current?.click()} disabled={busy} style={{ color: COR_SIMPLES }} className="w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-[13px] font-bold shadow-card transition hover:bg-paper disabled:opacity-50" title="Enviar o relatório de NF emitidas da empresa do Simples (aba MM-UNIFORMES). Substitui só o Simples.">{busy ? 'Processando…' : '↑ Base do Simples'}</button>
+            <button onClick={() => fileRpaRef.current?.click()} disabled={busy} style={{ color: COR_RPA }} className="w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-[13px] font-bold shadow-card transition hover:bg-paper disabled:opacity-50" title="Enviar o relatório de NF emitidas da empresa do RPA (aba MM-COMPANY). Substitui só o RPA.">{busy ? 'Processando…' : '↑ Base do RPA'}</button>
+            <GuiaUpload {...GUIA_FATURAMENTO_BLING} className="w-full justify-center" />
+          </SecaoPainel>
+        )}
+      </PainelOpcoes>
+    </BarraModulo>
+  )
+}
+
+/* ------- entrada do módulo (registrada no registry como faturamento-bling) ------- */
+export function FaturamentoBling() {
+  return <FaturamentoView />
+}

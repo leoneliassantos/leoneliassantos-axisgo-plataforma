@@ -96,6 +96,27 @@ export const GUIA_FLUXO_CAIXA: GuiaUploadProps = {
 }
 
 /* Fluxo de Caixa Projetado alimentado pelo Bling (2 abas). */
+/* Faturamento (MM) — Notas Fiscais Emitidas do Bling, uma empresa por vez. */
+export const GUIA_FATURAMENTO_BLING: GuiaUploadProps = {
+  title: 'Como atualizar o Faturamento',
+  subtitle: 'Notas Fiscais Emitidas (Bling) — uma empresa por vez',
+  resumo:
+    'São **duas empresas** (Simples e RPA), com **um botão para cada**. Cada envio substitui **só o faturamento daquela empresa**. Conta **só notas autorizadas** (Emitida DANFE).',
+  passos: [
+    { titulo: 'Exporte no Bling', texto: 'No Bling, gere o relatório **Notas Fiscais Emitidas** (de saída) de **cada empresa**, em Excel (`.xlsx`).' },
+    { titulo: 'Suba o Simples', texto: 'Clique no botão **“↑ Base do Simples”** e selecione o Excel da empresa do **Simples** (aba MM-UNIFORMES).' },
+    { titulo: 'Suba o RPA', texto: 'Clique em **“↑ Base do RPA”** e selecione o Excel da empresa do **RPA** (aba MM-COMPANY).' },
+    { titulo: 'Confira a confirmação verde', texto: 'A cada envio aparece o aviso verde com a empresa, quantas notas entraram e o total.' },
+  ],
+  aviso: {
+    titulo: 'Pode ficar tranquilo',
+    itens: [
+      'Cada botão substitui **só a empresa** (Simples OU RPA) daquele arquivo.',
+      'Conta **só notas autorizadas**; o rodapé de “Total” do Bling é ignorado.',
+    ],
+  },
+}
+
 export const GUIA_CAIXA_PROJETADO_BLING: GuiaUploadProps = {
   title: 'Como atualizar o Projetado',
   subtitle: 'Subindo Contas a Pagar e a Receber (Bling) — passo a passo',
