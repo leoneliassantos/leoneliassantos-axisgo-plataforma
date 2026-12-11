@@ -3,7 +3,8 @@ import { supabase, fetchAllRows } from '../../lib/supabase'
 import { useAuth } from '../../auth/AuthContext'
 import { GuiaUpload } from '../../components/GuiaUpload'
 import { GUIA_CAIXA_PROJETADO_BLING } from '../../components/guiasUpload'
-import { FiltrosToggle } from '../../components/FiltrosToggle'
+import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
+import { BarraModulo, AcoesModulo } from '../../components/BarraModulo'
 import { resolveColor, resolvePalette } from '../../lib/chartPalette'
 
 /* ==================================================================== *
@@ -418,7 +419,7 @@ function ProjetadoView() {
   const [editCat, setEditCat] = useState(false)
   const [editAbertura, setEditAbertura] = useState(false)
   const [editFixos, setEditFixos] = useState(false)
-  const [filtrosAbertos, setFiltrosAbertos] = useState(true)
+  const [painelAberto, setPainelAberto] = useState(false)
   const [comp, setComp] = useState<CompProj | null>(null)
 
   useEffect(() => { setDe((prev) => prev || hoje) }, [hoje])
@@ -772,71 +773,21 @@ function ProjetadoView() {
   }
 
   const vazio = !loading && rows.length === 0 && fixos.length === 0
+  // nº de filtros fora do padrão, para o badge do botão Opções
+  const filtrosAtivos =
+    ((de && de !== hoje) || (ate && ate !== horizontePadrao) ? 1 : 0) +
+    (selOrigem !== null ? 1 : 0) +
+    (gran !== 'mes' ? 1 : 0)
 
   if (loading) return <div className="grid place-items-center py-24 text-sm text-muted">Carregando projeção…</div>
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        {filtrosAbertos ? (
-          <Toggle valor={view} set={setView} ops={[['fluxo', 'Fluxo Projetado'], ['indicadores', 'Indicadores'], ['titulos', 'Títulos'], ...(isAdmin ? [['reagendados', reags.length ? `Reagendados (${reags.length})` : 'Reagendados'] as [ViewProj, string]] : [])]} />
-        ) : (
-          <span className="text-sm font-semibold text-ink">Fluxo de Caixa Projetado</span>
-        )}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {filtrosAbertos && (
-            <>
-              {isAdmin && (
-                <button onClick={() => setEditAbertura(true)} className="rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold text-ink transition hover:bg-paper" title="Definir o saldo de caixa de partida da projeção (independente do Realizado).">
-                  Saldo de abertura
-                </button>
-              )}
-              {isAdmin && (
-                <button onClick={() => setEditFixos(true)} className="rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold text-ink transition hover:bg-paper" title="Cadastrar entradas e saídas fixas que se repetem todo mês.">
-                  Lançamentos fixos
-                </button>
-              )}
-              {isAdmin && (
-                <button onClick={() => setEditCat(true)} className="rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold text-ink transition hover:bg-paper" title="Associar cada participante a uma categoria de despesa (de-para próprio do Projetado).">
-                  Categorias
-                </button>
-              )}
-              {isAdmin && (
-                <button onClick={() => fileEntradaRef.current?.click()} disabled={busy} className="rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold shadow-card transition hover:bg-paper disabled:opacity-50" style={{ color: COR_IN }} title="Enviar o PDF do Bling “Contas a Receber” (em aberto). Substitui só as entradas.">
-                  {busy ? 'Processando…' : '↑ Entradas (A Receber)'}
-                </button>
-              )}
-              {isAdmin && (
-                <button onClick={() => fileSaidaRef.current?.click()} disabled={busy} className="rounded-lg border border-line bg-surface px-3 py-2 text-[12px] font-bold shadow-card transition hover:bg-paper disabled:opacity-50" style={{ color: COR_OUT }} title="Enviar o PDF do Bling “Contas a Pagar” (em aberto). Substitui só as saídas.">
-                  {busy ? 'Processando…' : '↑ Saídas (A Pagar)'}
-                </button>
-              )}
-              {isAdmin && (
-                <GuiaUpload compact {...GUIA_CAIXA_PROJETADO_BLING} />
-              )}
-            </>
-          )}
-          <input ref={fileEntradaRef} type="file" accept=".pdf,application/pdf" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f, 'entrada'); e.target.value = '' }} />
-          <input ref={fileSaidaRef} type="file" accept=".pdf,application/pdf" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f, 'saida'); e.target.value = '' }} />
-          {!vazio && <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />}
-        </div>
-      </div>
-
-      {!vazio && filtrosAbertos && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-muted" title='O que já está "Atrasado" sempre aparece, independente do período escolhido.'>Período</span>
-          <DateIn value={de || hoje} onChange={setDe} />
-          <span className="text-muted">até</span>
-          <DateIn value={ate || horizontePadrao} onChange={setAte} />
-          {origens.length > 1 && <MultiSelect label="Canal" opcoes={origens} value={selOrigem} onChange={setSelOrigem} />}
-          {(view === 'fluxo' || view === 'indicadores') && (
-            <div className="ml-1 flex items-center gap-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Ver por</span>
-              <Toggle valor={gran} set={setGran} ops={[['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês']]} />
-            </div>
-          )}
-        </div>
-      )}
+    <BarraModulo left={vazio
+      ? <span className="text-sm font-semibold text-ink">Fluxo de Caixa Projetado</span>
+      : <Toggle valor={view} set={setView} ops={[['fluxo', 'Fluxo Projetado'], ['indicadores', 'Indicadores'], ['titulos', 'Títulos'], ...(isAdmin ? [['reagendados', reags.length ? `Reagendados (${reags.length})` : 'Reagendados'] as [ViewProj, string]] : [])]} />}>
+      <AcoesModulo><BotaoOpcoes onClick={() => setPainelAberto(true)} ativos={filtrosAtivos} /></AcoesModulo>
+      <input ref={fileEntradaRef} type="file" accept=".pdf,application/pdf" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f, 'entrada'); e.target.value = '' }} />
+      <input ref={fileSaidaRef} type="file" accept=".pdf,application/pdf" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f, 'saida'); e.target.value = '' }} />
 
       {erro && <Alerta tipo="erro" texto={erro} onClose={() => setErro(null)} />}
       {aviso && <Alerta tipo="ok" texto={aviso} onClose={() => setAviso(null)} />}
@@ -846,7 +797,7 @@ function ProjetadoView() {
           <p className="font-serif text-lg text-ink">O fluxo projetado ainda não foi carregado.</p>
           <p className="max-w-md text-sm text-muted">
             {isAdmin
-              ? 'Suba cada PDF do Bling no seu botão: “Contas a Receber” nas Entradas e “Contas a Pagar” nas Saídas. Ou cadastre Lançamentos fixos.'
+              ? 'Abra Opções → Atualizar base e suba os PDFs do Bling (“Contas a Receber” nas Entradas, “Contas a Pagar” nas Saídas). Ou cadastre Lançamentos fixos.'
               : 'Assim que um administrador enviar a base ou cadastrar lançamentos fixos, a projeção aparecerá aqui.'}
           </p>
         </div>
@@ -873,7 +824,48 @@ function ProjetadoView() {
       {editFixos && <ModalLancamentosFixos fixos={fixos} categorias={categorias.filter((c) => c !== SEM_CAT)} onSalvar={salvarFixo} onExcluir={excluirFixo} onClose={() => setEditFixos(false)} />}
       {comp && <ModalComposicao comp={comp} isAdmin={isAdmin} onReagendar={setReagendando} onDesfazer={excluirReagendamento} onClose={() => setComp(null)} />}
       {reagendando && <ModalReagendar titulo={reagendando} onSalvar={salvarReagendamento} onClose={() => setReagendando(null)} />}
-    </div>
+
+      <PainelOpcoes aberto={painelAberto} onClose={() => setPainelAberto(false)}>
+        {!vazio && (
+          <SecaoPainel titulo="Filtros">
+            <div>
+              <p className="mb-1.5 text-[12px] font-medium text-muted">Período <span className="text-[11px] font-normal">(o “Atrasado” sempre aparece)</span></p>
+              <div className="flex items-center gap-1.5">
+                <DateIn value={de || hoje} onChange={setDe} />
+                <span className="text-[12px] text-muted">até</span>
+                <DateIn value={ate || horizontePadrao} onChange={setAte} />
+              </div>
+            </div>
+            {origens.length > 1 && (
+              <div>
+                <p className="mb-1.5 text-[12px] font-medium text-muted">Canal</p>
+                <MultiSelect label="Canal" opcoes={origens} value={selOrigem} onChange={setSelOrigem} />
+              </div>
+            )}
+            {(view === 'fluxo' || view === 'indicadores') && (
+              <div>
+                <p className="mb-1.5 text-[12px] font-medium text-muted">Ver por</p>
+                <Toggle valor={gran} set={setGran} ops={[['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês']]} />
+              </div>
+            )}
+          </SecaoPainel>
+        )}
+        {isAdmin && (
+          <SecaoPainel titulo="Ajustes">
+            <button onClick={() => setEditAbertura(true)} className="w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-[13px] font-bold text-ink transition hover:bg-paper" title="Definir o saldo de caixa de partida da projeção.">Saldo de abertura</button>
+            <button onClick={() => setEditFixos(true)} className="w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-[13px] font-bold text-ink transition hover:bg-paper" title="Cadastrar entradas e saídas fixas que se repetem todo mês.">Lançamentos fixos</button>
+            <button onClick={() => setEditCat(true)} className="w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-[13px] font-bold text-ink transition hover:bg-paper" title="Associar cada participante a uma categoria de despesa.">Categorias</button>
+          </SecaoPainel>
+        )}
+        {isAdmin && (
+          <SecaoPainel titulo="Atualizar base (Bling)">
+            <button onClick={() => fileEntradaRef.current?.click()} disabled={busy} style={{ color: COR_IN }} className="w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-[13px] font-bold shadow-card transition hover:bg-paper disabled:opacity-50" title="Enviar o PDF do Bling “Contas a Receber” (em aberto). Substitui só as entradas.">{busy ? 'Processando…' : '↑ Entradas (A Receber)'}</button>
+            <button onClick={() => fileSaidaRef.current?.click()} disabled={busy} style={{ color: COR_OUT }} className="w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-[13px] font-bold shadow-card transition hover:bg-paper disabled:opacity-50" title="Enviar o PDF do Bling “Contas a Pagar” (em aberto). Substitui só as saídas.">{busy ? 'Processando…' : '↑ Saídas (A Pagar)'}</button>
+            <GuiaUpload {...GUIA_CAIXA_PROJETADO_BLING} className="w-full justify-center" />
+          </SecaoPainel>
+        )}
+      </PainelOpcoes>
+    </BarraModulo>
   )
 }
 

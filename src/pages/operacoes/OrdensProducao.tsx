@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../auth/AuthContext'
 import { podeExcluirProducao } from '../../auth/types'
-import { FiltrosToggle } from '../../components/FiltrosToggle'
+import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
 import { fmtBR, statusClasse, prioCor, ANO_MIN, ANO_MAX } from './helpers'
 import { loadPedidos, excluirPedido, reativarPedido, etapaLabel, ETAPAS, STATUS_LABEL, PRIO_LABEL, type Pedido, type StatusProd } from './data'
 
@@ -54,7 +54,7 @@ export function OrdensProducao() {
   const [previsaoDe, setPrevisaoDe] = useState('')
   const [previsaoAte, setPrevisaoAte] = useState('')
   const [excluindo, setExcluindo] = useState(false)
-  const [filtrosAbertos, setFiltrosAbertos] = useState(true)
+  const [painelAberto, setPainelAberto] = useState(false)
 
   const carregar = useCallback(async () => {
     setLoading(true); setErro(null)
@@ -128,6 +128,7 @@ export function OrdensProducao() {
   }, [linhas, busca, filtroEtapa, filtroSit, filtroCliente, filtroVendedor, previsaoDe, previsaoAte])
 
   const temFiltro = !!(busca || filtroEtapa || filtroSit || filtroCliente || filtroVendedor || previsaoDe || previsaoAte)
+  const filtrosAtivos = (busca.trim() ? 1 : 0) + (filtroEtapa ? 1 : 0) + (filtroSit ? 1 : 0) + (filtroCliente ? 1 : 0) + (filtroVendedor ? 1 : 0) + ((previsaoDe || previsaoAte) ? 1 : 0)
   function limparFiltros() {
     setBusca(''); setFiltroEtapa(''); setFiltroSit(null); setFiltroCliente(null); setFiltroVendedor(null); setPrevisaoDe(''); setPrevisaoAte('')
   }
@@ -147,38 +148,52 @@ export function OrdensProducao() {
         </div>
         <div className="flex items-center gap-2">
           <span className="text-sm text-muted">{visiveis.length} itens</span>
-          {!filtrosAbertos && <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />}
+          <BotaoOpcoes onClick={() => setPainelAberto(true)} ativos={filtrosAtivos} />
         </div>
       </div>
 
-      {filtrosAbertos && (
-        <>
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[220px]">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"><circle cx="11" cy="11" r="7" strokeWidth="1.8" /><path d="M21 21l-4-4" strokeWidth="1.8" strokeLinecap="round" /></svg>
-              <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar cliente, uniforme, cor, pedido…" className="w-full rounded-lg border border-line bg-surface py-2 pl-9 pr-3 text-sm text-ink focus:border-ink/40 focus:outline-none" />
-            </div>
-            <select value={filtroEtapa} onChange={(e) => setFiltroEtapa(e.target.value)} className="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-ink/40 focus:outline-none">
+      <p className="mb-3 text-[12px] text-muted">Clique numa linha para abrir o fluxo do pedido, ou use o lápis para alterar todos os dados do item.</p>
+
+      <PainelOpcoes aberto={painelAberto} onClose={() => setPainelAberto(false)}>
+        <SecaoPainel titulo="Filtros">
+          <div>
+            <p className="mb-1.5 text-[12px] font-medium text-muted">Buscar</p>
+            <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Cliente, uniforme, cor, pedido…" className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-ink/40 focus:outline-none" />
+          </div>
+          <div>
+            <p className="mb-1.5 text-[12px] font-medium text-muted">Etapa</p>
+            <select value={filtroEtapa} onChange={(e) => setFiltroEtapa(e.target.value)} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-ink/40 focus:outline-none">
               <option value="">Todas as etapas</option>
               {ETAPAS.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
             </select>
-            <MultiSelect label="Situação" opcoes={SITUACAO_OPCOES} value={filtroSit} onChange={setFiltroSit} />
-            {clientesOpcoes.length > 1 && <MultiSelect label="Cliente" opcoes={clientesOpcoes} value={filtroCliente} onChange={setFiltroCliente} busca />}
-            {vendedoresOpcoes.length > 1 && <MultiSelect label="Vendedor" opcoes={vendedoresOpcoes} value={filtroVendedor} onChange={setFiltroVendedor} />}
-            <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />
           </div>
-          <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
+          <div>
+            <p className="mb-1.5 text-[12px] font-medium text-muted">Situação</p>
+            <MultiSelect label="Situação" opcoes={SITUACAO_OPCOES} value={filtroSit} onChange={setFiltroSit} />
+          </div>
+          {clientesOpcoes.length > 1 && (
+            <div>
+              <p className="mb-1.5 text-[12px] font-medium text-muted">Cliente</p>
+              <MultiSelect label="Cliente" opcoes={clientesOpcoes} value={filtroCliente} onChange={setFiltroCliente} busca />
+            </div>
+          )}
+          {vendedoresOpcoes.length > 1 && (
+            <div>
+              <p className="mb-1.5 text-[12px] font-medium text-muted">Vendedor</p>
+              <MultiSelect label="Vendedor" opcoes={vendedoresOpcoes} value={filtroVendedor} onChange={setFiltroVendedor} />
+            </div>
+          )}
+          <div>
+            <p className="mb-1.5 text-[12px] font-medium text-muted">Previsão de entrega</p>
             <div className="flex items-center gap-1.5">
-              <span>Previsão de entrega:</span>
               <input type="date" value={previsaoDe} onChange={(e) => setPrevisaoDe(e.target.value)} min={`${ANO_MIN}-01-01`} max={`${ANO_MAX}-12-31`} className="rounded-lg border border-line bg-surface px-2.5 py-2 text-sm text-ink focus:border-ink/40 focus:outline-none" />
-              <span>até</span>
+              <span className="text-[12px] text-muted">até</span>
               <input type="date" value={previsaoAte} onChange={(e) => setPrevisaoAte(e.target.value)} min={`${ANO_MIN}-01-01`} max={`${ANO_MAX}-12-31`} className="rounded-lg border border-line bg-surface px-2.5 py-2 text-sm text-ink focus:border-ink/40 focus:outline-none" />
             </div>
-            {temFiltro && <button type="button" onClick={limparFiltros} className="font-medium text-ink hover:underline">Limpar filtros</button>}
           </div>
-          <p className="mb-3 text-[12px] text-muted">Clique numa linha para abrir o fluxo do pedido, ou use o lápis para alterar todos os dados do item.</p>
-        </>
-      )}
+          {temFiltro && <button type="button" onClick={limparFiltros} className="w-full rounded-lg border border-line px-3 py-2.5 text-[13px] font-semibold text-ink transition hover:bg-paper">Limpar filtros</button>}
+        </SecaoPainel>
+      </PainelOpcoes>
 
       {visiveis.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-line bg-surface p-12 text-center text-muted">Nenhum item {temFiltro ? 'com esse filtro' : 'ainda'}.</div>

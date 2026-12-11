@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../auth/AuthContext'
 import { podeVerValorFornecedor, podeConciliar, podeFecharOficial, podeReabrir } from '../../auth/types'
-import { FiltrosToggle } from '../../components/FiltrosToggle'
+import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
 import { Modal, BtnPrimary, BtnGhost } from './Modal'
 import { fmtBRL, fmtBRfull, fmtMesAno, fmtBRDataHora, inicioMes, fimMes, ANO_MIN, ANO_MAX } from './helpers'
 import {
@@ -88,7 +88,7 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
   const [fornecedorId, setFornecedorId] = useState('')
   const [statusFiltro, setStatusFiltro] = useState<StatusFiltro>('aberto')
   const [busca, setBusca] = useState('')
-  const [filtrosAbertos, setFiltrosAbertos] = useState(true)
+  const [painelAberto, setPainelAberto] = useState(false)
 
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [cobrado, setCobrado] = useState<Record<string, { qtd: number | null; unit: number | null }>>({}) // overrides salvos nesta sessão
@@ -283,6 +283,7 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
   const td = 'px-3 py-2.5 text-sm text-ink'
   const inp = 'rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-ink/40 focus:outline-none'
   const colSpanInfo = 3 + (adapter.temTipo ? 1 : 0) + 1 // checkbox + fornecedor + cliente + peça (+ tipo)
+  const filtrosAtivos = (fornecedorId ? 1 : 0) + (busca.trim() ? 1 : 0) + (statusFiltro !== 'aberto' ? 1 : 0)
 
   return (
     <div>
@@ -290,32 +291,32 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
         <div>
           <div className="text-[12px] font-semibold uppercase tracking-[0.14em] text-muted">{adapter.eyebrow}</div>
           <h1 className="mt-1 font-serif text-2xl font-semibold text-ink">{adapter.titulo}</h1>
-          {filtrosAbertos && <p className="mt-1 text-sm text-muted">{adapter.subtitulo}</p>}
+          <p className="mt-1 text-sm text-muted">{adapter.subtitulo}</p>
         </div>
-        {!filtrosAbertos && <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />}
+        <BotaoOpcoes onClick={() => setPainelAberto(true)} ativos={filtrosAtivos} />
       </div>
 
-      {filtrosAbertos && (
-        <div className="mb-4 flex flex-wrap items-end gap-3">
+      <PainelOpcoes aberto={painelAberto} onClose={() => setPainelAberto(false)}>
+        <SecaoPainel titulo="Filtros">
           <div>
-            <label className="mb-1 block text-[12px] font-medium text-muted">De</label>
-            <input type="date" className={inp} value={dataDe} min={`${ANO_MIN}-01-01`} max={`${ANO_MAX}-12-31`} onChange={(e) => setDataDe(e.target.value)} />
+            <p className="mb-1.5 text-[12px] font-medium text-muted">Período (data de envio)</p>
+            <div className="flex items-center gap-1.5">
+              <input type="date" className={inp} value={dataDe} min={`${ANO_MIN}-01-01`} max={`${ANO_MAX}-12-31`} onChange={(e) => setDataDe(e.target.value)} />
+              <span className="text-[12px] text-muted">a</span>
+              <input type="date" className={inp} value={dataAte} min={`${ANO_MIN}-01-01`} max={`${ANO_MAX}-12-31`} onChange={(e) => setDataAte(e.target.value)} />
+            </div>
+            <button type="button" onClick={() => { setDataDe(''); setDataAte('') }} className="mt-1.5 text-[12px] font-semibold text-brand hover:underline">Todo o período</button>
           </div>
           <div>
-            <label className="mb-1 block text-[12px] font-medium text-muted">até</label>
-            <input type="date" className={inp} value={dataAte} min={`${ANO_MIN}-01-01`} max={`${ANO_MAX}-12-31`} onChange={(e) => setDataAte(e.target.value)} />
-          </div>
-          <button type="button" onClick={() => { setDataDe(''); setDataAte('') }} className="rounded-lg border border-line px-3 py-2 text-sm font-medium text-muted transition hover:bg-paper">Todo o período</button>
-          <div>
-            <label className="mb-1 block text-[12px] font-medium text-muted">Fornecedor</label>
-            <select className={inp} value={fornecedorId} onChange={(e) => setFornecedorId(e.target.value)}>
+            <p className="mb-1.5 text-[12px] font-medium text-muted">Fornecedor</p>
+            <select className={`${inp} w-full`} value={fornecedorId} onChange={(e) => setFornecedorId(e.target.value)}>
               <option value="">Todos</option>
               {fornecedoresPresentes.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-[12px] font-medium text-muted">Status</label>
-            <select className={inp} value={statusFiltro} onChange={(e) => setStatusFiltro(e.target.value as StatusFiltro)}>
+            <p className="mb-1.5 text-[12px] font-medium text-muted">Status</p>
+            <select className={`${inp} w-full`} value={statusFiltro} onChange={(e) => setStatusFiltro(e.target.value as StatusFiltro)}>
               <option value="aberto">Abertos</option>
               <option value="em_analise">Em análise</option>
               <option value="fechado">Fechados</option>
@@ -323,17 +324,18 @@ export function CobrancaFechamento({ adapter }: { adapter: AdapterCobranca }) {
               {canIgnorar && <option value="ignorados">Ignorados</option>}
             </select>
           </div>
-          <div className="relative min-w-[180px] flex-1">
-            <label className="mb-1 block text-[12px] font-medium text-muted">Buscar</label>
+          <div>
+            <p className="mb-1.5 text-[12px] font-medium text-muted">Buscar</p>
             <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder={adapter.buscaPlaceholder} className={`${inp} w-full`} />
           </div>
-          <button type="button" onClick={exportar} disabled={visiveis.length === 0} className="inline-flex items-center gap-2 rounded-lg bg-ink px-3 py-2 text-sm font-medium text-surface transition hover:bg-ink/90 disabled:opacity-40">
+        </SecaoPainel>
+        <SecaoPainel titulo="Exportar">
+          <button type="button" onClick={exportar} disabled={visiveis.length === 0} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-ink px-3 py-2.5 text-[13px] font-bold text-surface transition hover:bg-ink/90 disabled:opacity-40">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4" /><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
-            Exportar
+            Exportar para Excel
           </button>
-          <FiltrosToggle aberto={filtrosAbertos} onToggle={() => setFiltrosAbertos((v) => !v)} />
-        </div>
-      )}
+        </SecaoPainel>
+      </PainelOpcoes>
 
       {/* Resumo */}
       <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
