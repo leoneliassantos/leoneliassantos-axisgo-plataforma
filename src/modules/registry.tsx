@@ -316,6 +316,18 @@ const modulosExtra = (import.meta.env.VITE_MODULES_EXTRA as string | undefined)
   .map((s) => s.trim().toLowerCase())
   .filter(Boolean)
 
+/**
+ * Módulos a ESCONDER (lista negra aditiva, aplicada por último).
+ * VITE_MODULES_HIDE = lista de slugs que NÃO devem aparecer nesta instância,
+ * mesmo sendo padrão do Core. Serve para um cliente remover módulos de outro
+ * cliente que vazariam por serem "padrão" (ex.: MM esconde o Faturamento/DRE/
+ * Fluxo de Caixa/Rentabilidade da Batux). Não setado em um cliente = não afeta.
+ */
+const modulosHide = (import.meta.env.VITE_MODULES_HIDE as string | undefined)
+  ?.split(',')
+  .map((s) => s.trim().toLowerCase())
+  .filter(Boolean)
+
 function aplicaModulos(f: Frente): Frente {
   const base =
     modulosAtivos && modulosAtivos.length
@@ -325,8 +337,8 @@ function aplicaModulos(f: Frente): Frente {
   if (modulosExtra && modulosExtra.length) {
     for (const m of f.modulos) if (m.optIn && modulosExtra.includes(m.slug)) set.add(m)
   }
-  // preserva a ordem original de declaração dos módulos
-  const mods = f.modulos.filter((m) => set.has(m))
+  // preserva a ordem original de declaração dos módulos; remove os escondidos
+  const mods = f.modulos.filter((m) => set.has(m) && !(modulosHide && modulosHide.includes(m.slug)))
   return { ...f, modulos: mods }
 }
 
