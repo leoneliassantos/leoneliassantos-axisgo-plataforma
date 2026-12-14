@@ -210,3 +210,71 @@ export function calcularCenario(base: BaseOperacional, p: Premissas, regime: Reg
 export function calcularTodos(base: BaseOperacional, p: Premissas): Cenario[] {
   return REGIMES.map((r) => calcularCenario(base, p, r.id)).sort((a, b) => b.resumo.resultado - a.resumo.resultado)
 }
+
+/* ---------------------- explicação da tributação ---------------------- *
+ * Texto gerado a partir das PREMISSAS reais da versão (não hardcoded): se o
+ * usuário mudar uma alíquota, a explicação acompanha. Usado na tela, por cenário. */
+export interface ItemImposto { imposto: string; descricao: string }
+export interface ExplicacaoRegime { resumo: string; itens: ItemImposto[]; nota?: string }
+
+const pc = (v: number) => `${(v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`
+const rs = (v: number) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+export function explicarRegime(regime: RegimeId, p: Premissas): ExplicacaoRegime {
+  const icms: ItemImposto = {
+    imposto: 'ICMS',
+    descricao: `${pc(p.icms_pct)} sobre a receita (débito), abatendo um crédito de ${pc(p.icms_pct)} sobre a matéria-prima.`,
+  }
+  const irpj: ItemImposto = {
+    imposto: 'IRPJ',
+    descricao: `${pc(p.irpj_pct)} sobre o lucro presumido (${pc(p.presuncao_irpj)} da receita), mais adicional de ${pc(p.irpj_adicional_pct)} sobre o que exceder ${rs(p.irpj_adicional_teto)}/mês.`,
+  }
+  const csll: ItemImposto = {
+    imposto: 'CSLL',
+    descricao: `${pc(p.csll_pct)} sobre a base presumida de ${pc(p.presuncao_csll)} da receita.`,
+  }
+  const creditoCbs: ItemImposto = {
+    imposto: 'Crédito CBS/IBS',
+    descricao: `crédito de ${pc(p.repasse_cbs_ibs)} sobre a matéria-prima, que reduz o imposto a pagar (regra da reforma).`,
+  }
+  const das = (reduzido: boolean, desinflada: boolean): ItemImposto => ({
+    imposto: 'Simples Nacional (DAS)',
+    descricao: `alíquota efetiva = ${pc(p.simples_nominal)} − (${rs(p.simples_parcela)} ÷ RBT12), onde RBT12 é a receita acumulada em 12 meses`
+      + (reduzido ? `, com redução de ${pc(p.simples_reducao_hibrido)} (a fatia de CBS/IBS sai do DAS)` : '')
+      + (desinflada ? `, calculada sobre a receita "desinflada" (÷ ${(1 + p.repasse_cbs_ibs).toLocaleString('pt-BR')})` : '') + '.',
+  })
+
+  switch (regime) {
+    case 'lp':
+      return {
+        resumo: 'Lucro Presumido (regime atual, pré-reforma). Os tributos federais incidem sobre uma base presumida da receita, somados a PIS/COFINS e ICMS.',
+        itens: [
+          { imposto: 'PIS/COFINS', descricao: `${pc(p.piscofins_pct)} sobre a receita já líquida do ICMS.` },
+          icms, irpj, csll,
+        ],
+      }
+    case 'simples_puro':
+      return {
+        resumo: 'Simples Nacional "puro": um único imposto (DAS) com alíquota efetiva pela faixa de faturamento, somado ao ICMS.',
+        itens: [das(false, false), icms],
+      }
+    case 'simples_h_com':
+      return {
+        resumo: 'Simples Híbrido na fase da reforma, COM repasse: a parcela de CBS/IBS sai do DAS e é cobrada por fora (do cliente), e a empresa toma crédito de CBS/IBS.',
+        itens: [das(true, false), icms, creditoCbs],
+        nota: 'Como o CBS/IBS é repassado ao preço, ele é pass-through: entra na receita e sai como dedução, sem afetar a margem.',
+      }
+    case 'simples_h_sem':
+      return {
+        resumo: 'Simples Híbrido na fase da reforma, SEM repasse: a empresa NÃO embute o CBS/IBS no preço — absorve o imposto.',
+        itens: [das(true, true), { ...icms, descricao: `${pc(p.icms_pct)} sobre a receita desinflada, abatendo crédito de ${pc(p.icms_pct)} sobre a matéria-prima.` }, creditoCbs],
+        nota: 'Por não repassar, o CBS/IBS é absorvido como dedução e reduz a Receita Líquida (e a margem).',
+      }
+    case 'lp_com':
+      return {
+        resumo: 'Lucro Presumido pós-reforma: sai o PIS/COFINS (substituído pelo novo sistema CBS/IBS) e entra o crédito de CBS/IBS sobre a matéria-prima. IRPJ, CSLL e ICMS seguem como no Presumido atual.',
+        itens: [icms, irpj, csll, creditoCbs],
+        nota: 'Em relação ao Lucro Presumido atual, o ganho vem de retirar o PIS/COFINS e passar a creditar CBS/IBS.',
+      }
+  }
+}

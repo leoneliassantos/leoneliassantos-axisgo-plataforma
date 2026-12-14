@@ -6,7 +6,7 @@ import { GUIA_ORCAMENTO } from '../../components/guiasUpload'
 import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
 import { resolvePalette } from '../../lib/chartPalette'
 import {
-  REGIMES, PREMISSAS_META, PREMISSAS_PADRAO, zero12, calcularTodos, calcularCenario, MESES,
+  REGIMES, PREMISSAS_META, PREMISSAS_PADRAO, zero12, calcularTodos, calcularCenario, explicarRegime, MESES,
   type BaseOperacional, type Premissas, type Cenario, type RegimeId,
 } from './orcamentoMotor'
 import { parseOrcamentoFile } from './orcamentoImport'
@@ -211,7 +211,7 @@ function OrcamentoView() {
       ) : view === 'comparativo' ? (
         <Comparativo cenarios={cenarios} melhor={melhor} />
       ) : view === 'cenario' ? (
-        <CenarioView cenarios={cenarios} regimeSel={regimeSel} setRegimeSel={setRegimeSel} cenario={cenarioSel!} />
+        <CenarioView cenarios={cenarios} regimeSel={regimeSel} setRegimeSel={setRegimeSel} cenario={cenarioSel!} premissas={premissas} />
       ) : (
         <Indicadores cenarios={cenarios} />
       )}
@@ -298,7 +298,8 @@ function Comparativo({ cenarios, melhor }: { cenarios: Cenario[]; melhor?: Cenar
 }
 
 /* ============================ DRE por cenário ============================ */
-function CenarioView({ cenarios, regimeSel, setRegimeSel, cenario }: { cenarios: Cenario[]; regimeSel: RegimeId; setRegimeSel: (r: RegimeId) => void; cenario: Cenario }) {
+function CenarioView({ cenarios, regimeSel, setRegimeSel, cenario, premissas }: { cenarios: Cenario[]; regimeSel: RegimeId; setRegimeSel: (r: RegimeId) => void; cenario: Cenario; premissas: Premissas }) {
+  const exp = explicarRegime(cenario.regime.id, premissas)
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -309,6 +310,25 @@ function CenarioView({ cenarios, regimeSel, setRegimeSel, cenario }: { cenarios:
             {c.regime.curto}
           </button>
         ))}
+      </div>
+
+      {/* Como funciona a tributação deste cenário — alíquotas vêm das premissas da versão. */}
+      <div className="rounded-xl border border-line bg-surface p-4 shadow-card" style={{ borderLeft: `3px solid ${corRegime(cenario.regime.id)}` }}>
+        <div className="flex items-center gap-2">
+          <span className="grid h-5 w-5 flex-none place-items-center rounded-full text-[11px] font-bold text-white" style={{ background: corRegime(cenario.regime.id) }}>i</span>
+          <h3 className="text-[13px] font-bold text-ink">Como funciona a tributação — {cenario.regime.label}</h3>
+        </div>
+        <p className="mt-1.5 text-[12.5px] leading-relaxed text-muted">{exp.resumo}</p>
+        <ul className="mt-2.5 flex flex-col gap-1.5">
+          {exp.itens.map((it, i) => (
+            <li key={i} className="flex gap-2 text-[12.5px] leading-snug">
+              <span className="mt-[3px] h-1.5 w-1.5 flex-none rounded-full" style={{ background: corRegime(cenario.regime.id) }} />
+              <span className="text-ink"><b>{it.imposto}:</b> <span className="text-muted">{it.descricao}</span></span>
+            </li>
+          ))}
+        </ul>
+        {exp.nota && <p className="mt-2.5 rounded-lg bg-paper px-3 py-2 text-[11.5px] italic leading-snug text-muted">{exp.nota}</p>}
+        <p className="mt-2 text-[10.5px] text-muted">As alíquotas acima vêm das <b className="text-ink">premissas desta versão</b> — ao editá-las (próxima fase), a explicação e os cálculos se atualizam juntos.</p>
       </div>
       <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-card">
         <table className="w-auto border-collapse text-[12px]">
