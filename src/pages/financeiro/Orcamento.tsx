@@ -627,7 +627,10 @@ function GradeMensal({ bloco, contas, rotuloItem = 'conta', onEditar, onEditarTo
             return (
               <Fragment key={g.nome ?? '—'}>
                 {g.nome && (
-                  <tr className="bg-paper/60"><td className="sticky left-0 z-10 bg-paper/60 px-3 py-1 text-left text-[10.5px] font-bold uppercase tracking-wide text-ink" colSpan={14}>{g.nome}</td></tr>
+                  <tr className="bg-paper">
+                    <td className="sticky left-0 z-10 whitespace-nowrap bg-paper px-3 py-1 text-left text-[10.5px] font-bold uppercase tracking-wide text-ink">{g.nome}</td>
+                    <td colSpan={13} className="bg-paper" />
+                  </tr>
                 )}
                 {g.linhas.map((c) => (
                   <tr key={c.linha_chave} className="border-b border-line/50 hover:bg-paper/40">
@@ -643,12 +646,12 @@ function GradeMensal({ bloco, contas, rotuloItem = 'conta', onEditar, onEditarTo
                     </td>
                   </tr>
                 ))}
-                <tr><td className="px-3 py-1"><button onClick={() => onAdicionar(bloco, g.nome)} className="text-[11px] font-semibold text-ink underline decoration-dotted hover:opacity-70">+ adicionar {rotuloItem}{g.nome && rotuloItem === 'conta' ? ` em ${g.nome}` : ''}</button></td><td colSpan={13} /></tr>
+                <tr><td className="sticky left-0 z-10 whitespace-nowrap bg-surface px-3 py-1"><button onClick={() => onAdicionar(bloco, g.nome)} className="text-[11px] font-semibold text-ink underline decoration-dotted hover:opacity-70">+ adicionar {rotuloItem}{g.nome && rotuloItem === 'conta' ? ` em ${g.nome}` : ''}</button></td><td colSpan={13} /></tr>
               </Fragment>
             )
           })}
           {grupos.length === 0 && (
-            <tr><td className="px-3 py-2"><button onClick={() => onAdicionar(bloco, grupoPadrao)} className="text-[11.5px] font-semibold text-ink underline decoration-dotted hover:opacity-70">+ adicionar {rotuloItem}</button></td><td colSpan={13} /></tr>
+            <tr><td className="sticky left-0 z-10 whitespace-nowrap bg-surface px-3 py-2"><button onClick={() => onAdicionar(bloco, grupoPadrao)} className="text-[11.5px] font-semibold text-ink underline decoration-dotted hover:opacity-70">+ adicionar {rotuloItem}</button></td><td colSpan={13} /></tr>
           )}
           <tr className="border-t-2 border-line bg-paper font-bold text-ink">
             <td className="sticky left-0 z-10 bg-paper px-3 py-2 text-left">Total</td>
