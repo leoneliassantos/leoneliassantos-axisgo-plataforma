@@ -594,6 +594,7 @@ function GradeMensal({ bloco, contas, rotuloItem = 'conta', onEditar, onEditarTo
   }
   const totalBloco = zero12()
   for (const c of contas) c.valores.forEach((v, i) => { totalBloco[i] += v })
+  const grupoPadrao = bloco === 'folha' ? 'Folha' : bloco === 'capex' ? 'Investimentos' : bloco === 'financeiro' ? 'Financeiro' : bloco === 'custo' ? 'Custos diretos' : null
 
   const replicar = (c: Conta) => onEditarTodos(c.linha_chave, Array(12).fill(c.valores[0] || 0))
   const reajustar = (c: Conta) => {
@@ -640,6 +641,9 @@ function GradeMensal({ bloco, contas, rotuloItem = 'conta', onEditar, onEditarTo
               </Fragment>
             )
           })}
+          {grupos.length === 0 && (
+            <tr><td className="px-3 py-2"><button onClick={() => onAdicionar(bloco, grupoPadrao)} className="text-[11.5px] font-semibold text-ink underline decoration-dotted hover:opacity-70">+ adicionar {rotuloItem}</button></td><td colSpan={13} /></tr>
+          )}
           <tr className="border-t-2 border-line bg-paper font-bold text-ink">
             <td className="sticky left-0 z-10 bg-paper px-3 py-2 text-left">Total</td>
             {totalBloco.map((v, i) => <td key={i} className="px-2 py-2 text-right tabular-nums">{fmt0(v)}</td>)}
