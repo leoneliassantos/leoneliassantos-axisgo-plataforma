@@ -1,24 +1,31 @@
 /* ==================================================================== *
- *  Orçamento — PARSER da planilha de budget (aba "DRE" base) → base
- *  operacional + premissas, para semear uma versão orçamentária.
+ *  Orçamento — PARSER da planilha de budget (aba "DRE" base) → DETALHE
+ *  (contas conta a conta) + premissas, para semear uma versão.
  *
- *  Lê SÓ os valores MENSAIS (colunas C..N = Jan..Dez) e recalcula os
- *  agregados — os totais anuais (coluna O) da planilha têm drift manual
- *  (ex.: CAPEX anual 9.000 ≠ soma dos meses 14.000). A tributação não é
- *  lida daqui: é recalculada pelo motor (orcamentoMotor) a partir das
- *  premissas. Linhas localizadas por RÓTULO (coluna B), nunca por índice.
+ *  Lê SÓ os valores MENSAIS (colunas C..N = Jan..Dez) — os totais anuais
+ *  da planilha têm drift manual. A estrutura é reconhecida por RÓTULOS-âncora
+ *  (template estável), não por índice de linha nem por fórmula (há contas-folha
+ *  com fórmula de reajuste que não podem ser confundidas com subtotais).
+ *  Subtotais e linhas calculadas (Comissões, Impostos, MP, Receita Líquida,
+ *  EBITDA…) NÃO são importados — o motor recalcula. A folha é semeada (a aba
+ *  base vem com Pessoal Direto zerado).
  * ==================================================================== */
-import type { BaseOperacional, Premissas, Vetor12 } from './orcamentoMotor'
-import { PREMISSAS_PADRAO, zero12 } from './orcamentoMotor'
+import type { Premissas } from './orcamentoMotor'
+import { PREMISSAS_PADRAO, FOLHA_BASE_PADRAO } from './orcamentoMotor'
 
+export interface LinhaImport {
+  bloco: string; grupo: string | null; linha_chave: string; label: string; ordem: number; mes: number; valor: number
+}
 export interface ResultadoImport {
-  base: BaseOperacional
+  linhas: LinhaImport[]
   premissas: Premissas
   receitaAnual: number
+  nContas: number
 }
 
-const COL_JAN = 2 // coluna C (A=0, B=1, C=2)
+const COL_JAN = 2
 const normHeader = (h: unknown) => (h ?? '').toString().toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim()
+const slug = (s: string) => normHeader(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'conta'
 const num = (v: unknown): number => {
   if (typeof v === 'number') return v
   const t = (v ?? '').toString().trim().replace(/\s|R\$/g, '').replace(/\./g, '').replace(',', '.')
@@ -26,50 +33,66 @@ const num = (v: unknown): number => {
   return isNaN(n) ? 0 : n
 }
 
+// Subtotais / linhas calculadas que o motor recompõe (não importar).
+const SKIP = new Set([
+  'DEDUCOES', 'COMISSOES', 'IMPOSTOS', 'RECEITA LIQUIDA', 'MP E EMBALAGEM', 'LUCRO BRUTO', 'EBITDA',
+  'MARGEM DO RESULTADO', 'CBS/IBS DESTACADOS NA NOTA (POR FORA)', 'PESSOAL DIRETO (FABRICA) 13 FUNCIONARIOS',
+])
+// Cabeçalhos de grupo dentro de Despesas G&A.
+const GROUPS = new Set([
+  'DESPESAS COM PESSOAL', 'SERVICOS PRESTADOS', 'COMERCIAL E MARKETING', 'MATERIAL DE CONSUMO',
+  'OCUPACAO', 'MANUTENCAO DE VEICULOS', 'TAXAS E EMOLUMENTOS',
+])
+
 export async function parseOrcamentoFile(file: File): Promise<ResultadoImport> {
   const XLSX = await import('xlsx')
   const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array' })
-
-  // Aba-base "DRE" (fallback: a primeira aba cujo nome contenha "DRE" sem outro sufixo).
-  const nome = wb.SheetNames.find((s) => normHeader(s) === 'DRE')
-    ?? wb.SheetNames.find((s) => normHeader(s).startsWith('DRE'))
+  const nome = wb.SheetNames.find((s) => normHeader(s) === 'DRE') ?? wb.SheetNames.find((s) => normHeader(s).startsWith('DRE'))
   if (!nome) throw new Error('não encontrei a aba "DRE" (base) na planilha.')
   const aoa = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[nome], { header: 1, raw: true, defval: '' })
 
-  // Lê os 12 meses (C..N) da PRIMEIRA linha cujo rótulo (col B) casa com o predicado.
-  const linha = (pred: (label: string) => boolean, apartirDe = 0): Vetor12 | null => {
-    for (let r = apartirDe; r < aoa.length; r++) {
-      const label = normHeader((aoa[r] as unknown[])[1])
-      if (label && pred(label)) {
-        const row = aoa[r] as unknown[]
-        return Array.from({ length: 12 }, (_, i) => num(row[COL_JAN + i]))
-      }
+  const linhas: LinhaImport[] = []
+  let bloco: string | null = null
+  let grupo: string | null = null
+  let ordem = 0
+  let dgaSeen = false
+  const gruposSeen = new Set<string>()
+  const usadas = new Set<string>()
+
+  const push = (b: string, g: string | null, label: string, row: unknown[]) => {
+    let chave = slug(label)
+    while (usadas.has(chave)) chave = `${chave}-${ordem}`
+    usadas.add(chave)
+    const o = ordem++
+    for (let i = 0; i < 12; i++) linhas.push({ bloco: b, grupo: g, linha_chave: chave, label, ordem: o, mes: i + 1, valor: num(row[COL_JAN + i]) })
+  }
+
+  for (const row of aoa) {
+    const label = ((row as unknown[])[1] ?? '').toString().trim()
+    if (!label) continue
+    const n = normHeader(label)
+    if (n === 'RECEITAS') { bloco = 'receita'; grupo = null; push('receita', null, label, row as unknown[]); continue }
+    if (n.startsWith('DEVOLUC')) { push('deducao', null, label, row as unknown[]); continue }
+    if (n === 'CUSTOS DIRETOS - CMV') { bloco = 'custo'; grupo = 'Custos diretos'; continue }
+    if (n === 'DESPESAS GERAIS E ADMINISTRATIVAS') {
+      if (!dgaSeen) { bloco = 'despesa'; grupo = null; dgaSeen = true } else { grupo = 'Despesas Gerais e Administrativas' }
+      continue
     }
-    return null
+    if (n === 'RESULTADO FINANCEIRO') { bloco = 'financeiro'; grupo = 'Financeiro'; continue }
+    if (n === 'MAQUINAS E EQUIPAMENTOS') { bloco = 'capex'; grupo = 'Investimentos'; continue }
+    if (n === 'RESULTADO') break
+    if (SKIP.has(n)) continue
+    if (GROUPS.has(n) && !gruposSeen.has(n)) { gruposSeen.add(n); grupo = label; continue }
+    if (bloco) push(bloco, grupo, label, row as unknown[])
   }
-  const exige = (v: Vetor12 | null, oque: string): Vetor12 => {
-    if (!v) throw new Error(`não encontrei a linha "${oque}" na aba DRE. Confira se é a planilha de budget correta.`)
-    return v
-  }
 
-  const receita = exige(linha((l) => l === 'RECEITAS'), 'Receitas')
-  const devolucoes = linha((l) => l.includes('DEVOLUC')) ?? zero12()
-  const mpBase = linha((l) => l.includes('MP E EMBALAGEM')) ?? zero12()
-  const pessoalBase = linha((l) => l.startsWith('PESSOAL DIRETO')) ?? zero12()
-  const cmvTotal = linha((l) => l.includes('CUSTOS DIRETOS')) ?? zero12()
-  const lucroBruto = exige(linha((l) => l === 'LUCRO BRUTO'), 'Lucro Bruto')
-  const ebitda = exige(linha((l) => l === 'EBITDA'), 'EBITDA')
-  const financeiro = linha((l) => l.includes('RESULTADO FINANCEIRO')) ?? zero12()
-  const capex = linha((l) => l.includes('MAQUINAS E EQUIPAMENTOS')) ?? zero12()
+  if (!linhas.some((l) => l.bloco === 'receita')) throw new Error('não encontrei a linha "Receitas" na aba DRE. Confira se é a planilha de budget correta.')
 
-  // Agregados independentes de regime (recalculados dos meses):
-  //  - Despesas G&A  = Lucro Bruto − EBITDA  (evita o rótulo duplicado de G&A)
-  //  - Outros custos = CMV total − MP − Pessoal Direto (base)
-  const despesasGA = lucroBruto.map((v, i) => v - ebitda[i])
-  const outrosCustos = cmvTotal.map((v, i) => v - mpBase[i] - pessoalBase[i])
+  // Folha: a aba base vem zerada — semeia uma linha de folha-base para o Leon detalhar na tela.
+  const o = ordem++
+  for (let i = 0; i < 12; i++) linhas.push({ bloco: 'folha', grupo: 'Folha', linha_chave: 'pessoal-direto-fabrica', label: 'Pessoal Direto (Fábrica) — 13 func.', ordem: o, mes: i + 1, valor: FOLHA_BASE_PADRAO })
 
-  const base: BaseOperacional = { receita, devolucoes, outrosCustos, despesasGA, financeiro, capex }
-  // Premissas: os percentuais são constantes conhecidas (validadas) → defaults.
-  const premissas: Premissas = { ...PREMISSAS_PADRAO }
-  return { base, premissas, receitaAnual: receita.reduce((s, x) => s + x, 0) }
+  const receitaAnual = linhas.filter((l) => l.bloco === 'receita').reduce((s, l) => s + l.valor, 0)
+  const nContas = new Set(linhas.map((l) => l.linha_chave)).size
+  return { linhas, premissas: { ...PREMISSAS_PADRAO }, receitaAnual, nContas }
 }

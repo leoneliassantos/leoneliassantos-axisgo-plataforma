@@ -46,8 +46,9 @@ export interface Premissas {
   presuncao_csll: number      // 0.12  — base presumida CSLL
   csll_pct: number            // 0.09
   repasse_cbs_ibs: number     // 0.113 — crédito/repasse CBS-IBS sobre a MP (reforma)
-  folha_direta_lp: number     // 60925 — Pessoal Direto fábrica/mês (regimes LP)
-  folha_direta_simples: number// 49883 — Pessoal Direto fábrica/mês (regimes Simples)
+  encargo_patronal: number    // 0.2214 — CPP patronal (INSS) sobre a folha, aplicado nos regimes
+                              //          que recolhem por fora (LP, Lucro Real); no Simples o CPP
+                              //          está dentro do DAS. Reproduz folha LP 60.925 a partir da base 49.883.
 }
 
 export const PREMISSAS_PADRAO: Premissas = {
@@ -55,8 +56,10 @@ export const PREMISSAS_PADRAO: Premissas = {
   simples_nominal: 0.30, simples_parcela: 720000, simples_reducao_hibrido: 0.255,
   piscofins_pct: 0.0365, pis_cofins_real: 0.0925, presuncao_irpj: 0.08, irpj_pct: 0.15,
   irpj_adicional_pct: 0.10, irpj_adicional_teto: 20000, presuncao_csll: 0.12, csll_pct: 0.09,
-  repasse_cbs_ibs: 0.113, folha_direta_lp: 60925, folha_direta_simples: 49883,
+  repasse_cbs_ibs: 0.113, encargo_patronal: 0.221409,
 }
+// Folha-base mensal padrão (semeada no import; a aba "DRE" base vem com Pessoal Direto zerado).
+export const FOLHA_BASE_PADRAO = 49883
 
 // Rótulos para a tela de premissas (grupo + descrição amigável).
 export const PREMISSAS_META: { chave: keyof Premissas; label: string; grupo: string; pct?: boolean }[] = [
@@ -75,8 +78,7 @@ export const PREMISSAS_META: { chave: keyof Premissas; label: string; grupo: str
   { chave: 'presuncao_csll', label: 'CSLL — base presumida', grupo: 'Lucro Presumido', pct: true },
   { chave: 'csll_pct', label: 'CSLL — alíquota', grupo: 'Lucro Presumido', pct: true },
   { chave: 'repasse_cbs_ibs', label: 'CBS/IBS — repasse/crédito s/ MP (reforma)', grupo: 'Reforma', pct: true },
-  { chave: 'folha_direta_lp', label: 'Folha direta fábrica/mês (LP)', grupo: 'Folha' },
-  { chave: 'folha_direta_simples', label: 'Folha direta fábrica/mês (Simples)', grupo: 'Folha' },
+  { chave: 'encargo_patronal', label: 'Encargo patronal s/ folha (LP e Lucro Real)', grupo: 'Folha', pct: true },
 ]
 
 /* -------------------------- base operacional -------------------------- */
@@ -86,6 +88,7 @@ export const PREMISSAS_META: { chave: keyof Premissas; label: string; grupo: str
 export interface BaseOperacional {
   receita: Vetor12          // Receitas (bruta, sem repasse)
   devolucoes: Vetor12       // Devoluções de vendas
+  folha: Vetor12            // Folha BASE da fábrica (sem encargo patronal — o motor aplica por regime)
   outrosCustos: Vetor12     // Custos diretos além de MP e folha (frete, gás, PJ…)
   despesasGA: Vetor12       // Total de Despesas Gerais e Administrativas
   financeiro: Vetor12       // Resultado Financeiro (empréstimos etc.)
@@ -93,6 +96,44 @@ export interface BaseOperacional {
 }
 
 export const zero12 = (): Vetor12 => Array(12).fill(0)
+
+// Linha crua vinda do banco (fin_orcamento_linhas). bloco novo (detalhe) OU, em versões
+// antigas, só agregados por linha_chave. baseDeLinhas aceita os dois formatos.
+export interface LinhaBanco { bloco?: string | null; linha_chave?: string | null; mes: number; valor: number }
+
+/* Agrega o DETALHE (ou os agregados antigos) na BaseOperacional que o motor consome. */
+export function baseDeLinhas(linhas: LinhaBanco[]): BaseOperacional {
+  const acc: Record<string, Vetor12> = {
+    receita: zero12(), devolucoes: zero12(), folha: zero12(), custo: zero12(),
+    despesa: zero12(), financeiro: zero12(), capex: zero12(),
+  }
+  for (const l of linhas) {
+    const m = Number(l.mes) - 1
+    if (m < 0 || m > 11) continue
+    const v = Number(l.valor) || 0
+    const b = (l.bloco || '').toString()
+    const ch = (l.linha_chave || '').toString()
+    // formato novo (detalhe por bloco)
+    if (b === 'receita') acc.receita[m] += v
+    else if (b === 'deducao') acc.devolucoes[m] += v
+    else if (b === 'folha') acc.folha[m] += v
+    else if (b === 'custo') acc.custo[m] += v
+    else if (b === 'despesa') acc.despesa[m] += v
+    else if (b === 'financeiro') acc.financeiro[m] += v
+    else if (b === 'capex') acc.capex[m] += v
+    // formato antigo (agregados por linha_chave, sem bloco)
+    else if (ch === 'receita') acc.receita[m] += v
+    else if (ch === 'devolucoes') acc.devolucoes[m] += v
+    else if (ch === 'outros_custos') acc.custo[m] += v
+    else if (ch === 'despesas_ga') acc.despesa[m] += v
+    else if (ch === 'financeiro') acc.financeiro[m] += v
+    else if (ch === 'capex') acc.capex[m] += v
+  }
+  return {
+    receita: acc.receita, devolucoes: acc.devolucoes, folha: acc.folha,
+    outrosCustos: acc.custo, despesasGA: acc.despesa, financeiro: acc.financeiro, capex: acc.capex,
+  }
+}
 const soma = (v: Vetor12) => v.reduce((s, x) => s + x, 0)
 const add = (a: Vetor12, b: Vetor12): Vetor12 => a.map((x, i) => x + b[i])
 const mul = (v: Vetor12, k: number): Vetor12 => v.map((x) => x * k)
@@ -127,8 +168,10 @@ export function impostosMes(regime: RegimeId, rec: number, mp: number, p: Premis
   }
 }
 
-const folhaDiretaMes = (regime: RegimeId, p: Premissas) =>
-  regime === 'simples_puro' || regime === 'simples_h_sem' ? p.folha_direta_simples : p.folha_direta_lp
+// Encargo patronal (CPP/INSS) sobre a folha-base: regimes Simples NÃO pagam por fora
+// (está no DAS); LP e Lucro Real pagam. Multiplica a folha-base digitada.
+const encargoFolha = (regime: RegimeId, p: Premissas) =>
+  regime === 'simples_puro' || regime === 'simples_h_sem' ? 0 : p.encargo_patronal
 
 // CBS/IBS "por fora" absorvido como dedução: nos cenários SEM repasse da reforma
 // (a empresa não embute no preço, então come o imposto).
@@ -159,7 +202,7 @@ export function calcularCenario(base: BaseOperacional, p: Premissas, regime: Reg
   const receita = base.receita
   const comissoes = mul(receita, p.comissao_pct)
   const mp = mul(receita, p.mp_pct)
-  const folha = receita.map(() => folhaDiretaMes(regime, p))
+  const folha = base.folha.map((f) => f * (1 + encargoFolha(regime, p)))
   const cmv = add(add(mp, folha), base.outrosCustos)
   const cbsAbs = receita.map((r) => cbsAbsorvidoMes(regime, r, p))
 

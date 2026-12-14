@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../auth/AuthContext'
 import { GuiaUpload } from '../../components/GuiaUpload'
@@ -6,10 +6,24 @@ import { GUIA_ORCAMENTO } from '../../components/guiasUpload'
 import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
 import { resolvePalette } from '../../lib/chartPalette'
 import {
-  REGIMES, PREMISSAS_META, PREMISSAS_PADRAO, zero12, calcularTodos, calcularCenario, explicarRegime, MESES,
-  type BaseOperacional, type Premissas, type Cenario, type RegimeId,
+  REGIMES, PREMISSAS_META, PREMISSAS_PADRAO, zero12, baseDeLinhas, calcularTodos, calcularCenario, explicarRegime, MESES,
+  type Premissas, type Cenario, type RegimeId, type LinhaBanco,
 } from './orcamentoMotor'
 import { parseOrcamentoFile } from './orcamentoImport'
+
+/* Conta = uma linha do detalhe (editável), com os 12 meses pivotados. */
+interface Conta { bloco: string; grupo: string | null; linha_chave: string; label: string; ordem: number; valores: number[] }
+const contasParaLinhas = (contas: Conta[]): LinhaBanco[] =>
+  contas.flatMap((c) => c.valores.map((v, i) => ({ bloco: c.bloco, linha_chave: c.linha_chave, mes: i + 1, valor: v })))
+// blocos editáveis nos ambientes de preenchimento (slug → rótulo)
+const AMBIENTES: { bloco: string; nome: string }[] = [
+  { bloco: 'receita', nome: 'Receita' },
+  { bloco: 'custo', nome: 'Custos' },
+  { bloco: 'folha', nome: 'Folha' },
+  { bloco: 'despesa', nome: 'Despesas G&A' },
+  { bloco: 'capex', nome: 'Investimentos' },
+  { bloco: 'financeiro', nome: 'Financeiro' },
+]
 
 /* ==================================================================== *
  *  ORÇAMENTO (FP&A) — Kanudos
@@ -37,7 +51,7 @@ const PAL = resolvePalette(['#5a6be0', '#16b8a6', '#e7a13a', '#d65b98', '#7a6cf0
 const corRegime = (id: RegimeId) => PAL[REGIMES.findIndex((r) => r.id === id) % PAL.length]
 
 interface Versao { id: number; nome: string; ano: number; descricao: string | null; atualizado_em: string | null }
-type View = 'comparativo' | 'cenario' | 'indicadores'
+type View = 'comparativo' | 'cenario' | 'indicadores' | 'preencher'
 
 /* ============================ componentes base ============================ */
 function Kpi({ lbl, valor, foot, cor }: { lbl: string; valor: string; foot?: string; cor?: string }) {
@@ -75,8 +89,9 @@ function OrcamentoView() {
 
   const [versoes, setVersoes] = useState<Versao[]>([])
   const [versaoSel, setVersaoSel] = useState<number | null>(null)
-  const [base, setBase] = useState<BaseOperacional | null>(null)
+  const [contas, setContas] = useState<Conta[] | null>(null)
   const [premissas, setPremissas] = useState<Premissas>(PREMISSAS_PADRAO)
+  const [sujo, setSujo] = useState(false)   // há edições não salvas
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
@@ -85,6 +100,9 @@ function OrcamentoView() {
   const [regimeSel, setRegimeSel] = useState<RegimeId>('lp_sem')
   const [painelAberto, setPainelAberto] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+
+  const base = useMemo(() => (contas ? baseDeLinhas(contasParaLinhas(contas)) : null), [contas])
+  const detalhada = useMemo(() => !!contas && contas.some((c) => c.bloco === 'folha' || c.bloco === 'despesa'), [contas])
 
   const carregarVersoes = useCallback(async () => {
     if (mode !== 'supabase' || !supabase) { setLoading(false); return }
@@ -100,19 +118,20 @@ function OrcamentoView() {
   const carregarVersao = useCallback(async (id: number | null) => {
     if (!id || mode !== 'supabase' || !supabase) return
     const [rl, rp] = await Promise.all([
-      supabase.from('fin_orcamento_linhas').select('linha_chave, mes, valor').eq('versao_id', id),
+      supabase.from('fin_orcamento_linhas').select('bloco, grupo, linha_chave, label, ordem, mes, valor').eq('versao_id', id),
       supabase.from('fin_orcamento_premissas').select('chave, valor').eq('versao_id', id),
     ])
-    const vet = (chave: string) => {
-      const a = zero12()
-      for (const r of (rl.data ?? []) as { linha_chave: string; mes: number; valor: number | string }[])
-        if (r.linha_chave === chave) a[Number(r.mes) - 1] = Number(r.valor) || 0
-      return a
+    // pivota as linhas (uma por mês) em contas (12 meses por linha)
+    type Row = { bloco: string | null; grupo: string | null; linha_chave: string; label: string | null; ordem: number | null; mes: number; valor: number | string }
+    const mapa = new Map<string, Conta>()
+    for (const r of (rl.data ?? []) as Row[]) {
+      let c = mapa.get(r.linha_chave)
+      if (!c) { c = { bloco: (r.bloco ?? '').toString(), grupo: r.grupo, linha_chave: r.linha_chave, label: (r.label ?? r.linha_chave).toString(), ordem: Number(r.ordem) || 0, valores: zero12() }; mapa.set(r.linha_chave, c) }
+      const mi = Number(r.mes) - 1
+      if (mi >= 0 && mi < 12) c.valores[mi] = Number(r.valor) || 0
     }
-    setBase({
-      receita: vet('receita'), devolucoes: vet('devolucoes'), outrosCustos: vet('outros_custos'),
-      despesasGA: vet('despesas_ga'), financeiro: vet('financeiro'), capex: vet('capex'),
-    })
+    setContas(Array.from(mapa.values()).sort((a, b) => a.ordem - b.ordem))
+    setSujo(false)
     const prem: Premissas = { ...PREMISSAS_PADRAO }
     for (const r of (rp.data ?? []) as { chave: string; valor: number | string }[])
       if (r.chave in prem) prem[r.chave as keyof Premissas] = Number(r.valor)
@@ -128,6 +147,22 @@ function OrcamentoView() {
   useEffect(() => { if (cenarios.length && !cenarios.some((c) => c.regime.id === regimeSel)) setRegimeSel(cenarios[0].regime.id) }, [cenarios, regimeSel])
   const cenarioSel = useMemo(() => (base ? calcularCenario(base, premissas, regimeSel) : null), [base, premissas, regimeSel])
 
+  const premPayload = (p: Premissas) => PREMISSAS_META.map((m) => ({ chave: m.chave, valor: p[m.chave], label: m.label, grupo: m.grupo }))
+  const linhasPayload = (cs: Conta[]) =>
+    cs.flatMap((c) => c.valores.map((v, i) => ({ bloco: c.bloco, grupo: c.grupo, linha_chave: c.linha_chave, label: c.label, ordem: c.ordem, mes: i + 1, valor: v })))
+
+  // Persiste uma versão (nova se p_versao_id=null). Retorna o id salvo (ou null em erro).
+  async function persistir(versaoId: number | null, nome: string, cs: Conta[], p: Premissas): Promise<number | null> {
+    if (mode !== 'supabase' || !supabase) { setContas(cs); setPremissas(p); setSujo(false); return versaoId }
+    const ano = versoes.find((v) => v.id === versaoId)?.ano ?? 2027
+    const { data, error } = await supabase.rpc('fin_orcamento_salvar', {
+      p_versao_id: versaoId, p_nome: nome, p_ano: ano, p_descricao: null, p_linhas: linhasPayload(cs), p_premissas: premPayload(p),
+    })
+    if (error) { setErro(`Não consegui salvar: ${error.message}`); return null }
+    await carregarVersoes()
+    return typeof data === 'number' ? data : versaoId
+  }
+
   async function handleImport(file: File) {
     setErro(null); setAviso(null)
     const nome = window.prompt('Nome da versão orçamentária:', 'Budget 2027 v1')
@@ -135,32 +170,41 @@ function OrcamentoView() {
     setBusy(true)
     try {
       const r = await parseOrcamentoFile(file)
-      const ano = 2027
-      const linhas: { linha_chave: string; label: string; mes: number; valor: number }[] = []
-      const chaves: [string, string, number[]][] = [
-        ['receita', 'Receitas', r.base.receita], ['devolucoes', 'Devoluções', r.base.devolucoes],
-        ['outros_custos', 'Outros custos diretos', r.base.outrosCustos], ['despesas_ga', 'Despesas G&A', r.base.despesasGA],
-        ['financeiro', 'Resultado Financeiro', r.base.financeiro], ['capex', 'CAPEX', r.base.capex],
-      ]
-      for (const [chave, label, vetor] of chaves) for (let m = 0; m < 12; m++) linhas.push({ linha_chave: chave, label, mes: m + 1, valor: vetor[m] })
-      const premPayload = PREMISSAS_META.map((p) => ({ chave: p.chave, valor: r.premissas[p.chave], label: p.label, grupo: p.grupo }))
       if (mode === 'supabase' && supabase) {
         const { data, error } = await supabase.rpc('fin_orcamento_salvar', {
-          p_versao_id: null, p_nome: nome, p_ano: ano, p_descricao: null, p_linhas: linhas, p_premissas: premPayload,
+          p_versao_id: null, p_nome: nome, p_ano: 2027, p_descricao: null,
+          p_linhas: r.linhas, p_premissas: premPayload(r.premissas),
         })
         if (error) throw new Error(error.message)
         await carregarVersoes()
         if (typeof data === 'number') { setVersaoSel(data); await carregarVersao(data) }
-      } else {
-        setBase(r.base); setPremissas(r.premissas)
       }
-      setAviso(`Versão “${nome}” importada: receita anual R$ ${fmt2(r.receitaAnual)}.`)
+      setAviso(`Versão “${nome}” importada: ${r.nContas} contas, receita anual R$ ${fmt2(r.receitaAnual)}.`)
       setPainelAberto(false)
     } catch (e) {
       setErro(`Não consegui importar: ${(e as Error).message}`)
     } finally {
       setBusy(false)
     }
+  }
+
+  async function salvar() {
+    if (!contas || versaoSel == null) return
+    const nome = versoes.find((v) => v.id === versaoSel)?.nome ?? 'Versão'
+    setBusy(true); setErro(null)
+    const id = await persistir(versaoSel, nome, contas, premissas)
+    if (id != null) { setSujo(false); setAviso('Alterações salvas na versão.') }
+    setBusy(false)
+  }
+
+  async function salvarComoNova() {
+    if (!contas) return
+    const nome = window.prompt('Nome da nova versão:', 'Budget 2027 v2')
+    if (nome === null) return
+    setBusy(true); setErro(null)
+    const id = await persistir(null, nome, contas, premissas)
+    if (id != null) { setVersaoSel(id); await carregarVersao(id); setAviso(`Nova versão “${nome}” criada.`) }
+    setBusy(false)
   }
 
   async function excluirVersao(id: number) {
@@ -170,19 +214,51 @@ function OrcamentoView() {
       const { error } = await supabase.rpc('fin_orcamento_versao_delete', { p_versao_id: id })
       if (error) { setErro(`Não consegui excluir: ${error.message}`); return }
     }
-    setVersaoSel(null); setBase(null)
+    setVersaoSel(null); setContas(null)
     await carregarVersoes()
     setAviso('Versão excluída.')
   }
 
-  const vazio = !loading && versoes.length === 0 && !base
+  // altera o valor de uma conta (um mês) — marca a versão como "suja".
+  const editarConta = useCallback((chave: string, mes: number, valor: number) => {
+    setContas((cs) => cs && cs.map((c) => (c.linha_chave === chave ? { ...c, valores: c.valores.map((v, i) => (i === mes ? valor : v)) } : c)))
+    setSujo(true)
+  }, [])
+  const editarContaTodos = useCallback((chave: string, valores: number[]) => {
+    setContas((cs) => cs && cs.map((c) => (c.linha_chave === chave ? { ...c, valores } : c)))
+    setSujo(true)
+  }, [])
+  const renomearConta = useCallback((chave: string, label: string) => {
+    setContas((cs) => cs && cs.map((c) => (c.linha_chave === chave ? { ...c, label } : c)))
+    setSujo(true)
+  }, [])
+  const removerConta = useCallback((chave: string) => {
+    setContas((cs) => cs && cs.filter((c) => c.linha_chave !== chave)); setSujo(true)
+  }, [])
+  const adicionarConta = useCallback((bloco: string, grupo: string | null) => {
+    setContas((cs) => {
+      if (!cs) return cs
+      const ordem = Math.max(0, ...cs.map((c) => c.ordem)) + 1
+      const chave = `nova-${ordem}`
+      return [...cs, { bloco, grupo, linha_chave: chave, label: 'Nova conta', ordem, valores: zero12() }]
+    })
+    setSujo(true)
+  }, [])
+  const editarPremissa = useCallback((chave: keyof Premissas, valor: number) => {
+    setPremissas((p) => ({ ...p, [chave]: valor })); setSujo(true)
+  }, [])
+
+  const vazio = !loading && versoes.length === 0 && !contas
 
   if (loading) return <div className="grid place-items-center py-24 text-sm text-muted">Carregando orçamento…</div>
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        {base ? <Toggle valor={view} set={setView} ops={[['comparativo', 'Comparativo'], ['cenario', 'DRE por cenário'], ['indicadores', 'Indicadores']]} />
+        {contas ? <Toggle valor={view} set={setView} ops={[
+          ['comparativo', 'Comparativo'], ['cenario', 'DRE por cenário'], ['indicadores', 'Indicadores'],
+          ...(isAdmin ? [['preencher', `Preencher${sujo ? ' •' : ''}`] as [View, string]] : []),
+        ]} />
           : <span className="text-sm font-semibold text-ink">Orçamento</span>}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {versoes.length > 0 && (
@@ -206,8 +282,15 @@ function OrcamentoView() {
               : 'Assim que um administrador importar o orçamento, os cenários aparecerão aqui.'}
           </p>
         </div>
-      ) : !base ? (
+      ) : !contas || !base ? (
         <div className="grid place-items-center py-16 text-sm text-muted">Selecione uma versão.</div>
+      ) : view === 'preencher' ? (
+        <Preencher
+          contas={contas} premissas={premissas} detalhada={detalhada} sujo={sujo} busy={busy}
+          onEditar={editarConta} onEditarTodos={editarContaTodos} onRenomear={renomearConta}
+          onRemover={removerConta} onAdicionar={adicionarConta} onPremissa={editarPremissa}
+          onSalvar={salvar} onSalvarNova={salvarComoNova} onReimportar={() => fileRef.current?.click()}
+        />
       ) : view === 'comparativo' ? (
         <Comparativo cenarios={cenarios} melhor={melhor} />
       ) : view === 'cenario' ? (
@@ -408,6 +491,183 @@ function BarrasCenario({ titulo, cenarios, valor, max, fmt, corPos, corImp }: {
           )
         })}
       </div>
+    </div>
+  )
+}
+
+/* ============================ Preencher (edição no detalhe) ============================ */
+const fmtCell = (v: number) => (v === 0 ? '' : v.toLocaleString('pt-BR', { maximumFractionDigits: 2 }))
+const parseCell = (s: string) => { const t = s.trim().replace(/\s|R\$/g, '').replace(/\./g, '').replace(',', '.'); const n = parseFloat(t); return isNaN(n) ? 0 : n }
+
+function CelulaNum({ valor, onCommit }: { valor: number; onCommit: (v: number) => void }) {
+  const [raw, setRaw] = useState<string | null>(null)
+  return (
+    <input
+      value={raw ?? fmtCell(valor)}
+      onFocus={(e) => { setRaw(valor ? String(valor).replace('.', ',') : ''); requestAnimationFrame(() => e.target.select()) }}
+      onChange={(e) => setRaw(e.target.value)}
+      onBlur={() => { if (raw !== null) { onCommit(parseCell(raw)); setRaw(null) } }}
+      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+      className="w-20 rounded border border-transparent bg-transparent px-1 py-0.5 text-right text-[11.5px] tabular-nums outline-none hover:border-line focus:border-ink/40 focus:bg-white"
+    />
+  )
+}
+
+interface PreencherProps {
+  contas: Conta[]; premissas: Premissas; detalhada: boolean; sujo: boolean; busy: boolean
+  onEditar: (chave: string, mes: number, valor: number) => void
+  onEditarTodos: (chave: string, valores: number[]) => void
+  onRenomear: (chave: string, label: string) => void
+  onRemover: (chave: string) => void
+  onAdicionar: (bloco: string, grupo: string | null) => void
+  onPremissa: (chave: keyof Premissas, valor: number) => void
+  onSalvar: () => void; onSalvarNova: () => void; onReimportar: () => void
+}
+function Preencher(p: PreencherProps) {
+  const [amb, setAmb] = useState<string>('despesa')
+  const cenarios = useMemo(() => calcularTodos(baseDeLinhas(contasParaLinhas(p.contas)), p.premissas), [p.contas, p.premissas])
+
+  if (!p.detalhada) {
+    return (
+      <div className="grid place-items-center gap-3 rounded-2xl border border-dashed border-line bg-surface/60 px-6 py-14 text-center">
+        <p className="font-serif text-lg text-ink">Esta versão está no formato antigo (só totais).</p>
+        <p className="max-w-md text-sm text-muted">Para editar conta a conta, reimporte a planilha — ela passa a guardar o detalhe (despesas, folha, investimentos…).</p>
+        <button onClick={p.onReimportar} className="rounded-lg bg-ink px-3 py-2 text-[12px] font-bold text-white shadow-brand transition hover:brightness-125">Reimportar planilha</button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-3 pb-16">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {AMBIENTES.map((a) => (
+          <button key={a.bloco} onClick={() => setAmb(a.bloco)}
+            className={`rounded-md border px-2.5 py-1 text-[11.5px] font-semibold transition ${amb === a.bloco ? 'border-ink bg-ink text-white' : 'border-line bg-white text-muted hover:bg-paper'}`}>{a.nome}</button>
+        ))}
+        <button onClick={() => setAmb('premissas')}
+          className={`rounded-md border px-2.5 py-1 text-[11.5px] font-semibold transition ${amb === 'premissas' ? 'border-ink bg-ink text-white' : 'border-line bg-white text-muted hover:bg-paper'}`}>Premissas</button>
+      </div>
+
+      {amb === 'premissas'
+        ? <PremissasEditor premissas={p.premissas} onPremissa={p.onPremissa} />
+        : <GradeMensal bloco={amb} contas={p.contas.filter((c) => c.bloco === amb)} onEditar={p.onEditar} onEditarTodos={p.onEditarTodos} onRenomear={p.onRenomear} onRemover={p.onRemover} onAdicionar={p.onAdicionar} />}
+
+      {/* Prévia viva do resultado por regime */}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-xl border border-line bg-surface px-4 py-2 text-[11.5px]">
+        <span className="font-semibold uppercase tracking-wide text-muted">Prévia (Resultado anual)</span>
+        {cenarios.map((c) => (
+          <span key={c.regime.id} className="tabular-nums"><span style={{ color: corRegime(c.regime.id) }}>●</span> {c.regime.curto}: <b style={{ color: c.resumo.resultado >= 0 ? COR_POS : COR_NEG }}>{fmtCompacto(c.resumo.resultado)}</b></span>
+        ))}
+      </div>
+
+      {/* Barra de salvar (fixa no rodapé) */}
+      <div className="fixed inset-x-0 bottom-0 z-30 flex items-center gap-2 border-t border-line bg-white/95 px-4 py-2 shadow-[0_-4px_12px_-8px_rgba(0,0,0,.3)] backdrop-blur">
+        <span className="text-[12px] text-muted">{p.sujo ? 'Há alterações não salvas.' : 'Tudo salvo.'}</span>
+        <div className="ml-auto flex gap-2">
+          <button onClick={p.onSalvar} disabled={!p.sujo || p.busy} className="rounded-lg bg-ink px-3 py-1.5 text-[12px] font-bold text-white transition hover:brightness-125 disabled:opacity-40">Salvar</button>
+          <button onClick={p.onSalvarNova} disabled={p.busy} className="rounded-lg border border-line bg-surface px-3 py-1.5 text-[12px] font-bold text-ink transition hover:bg-paper disabled:opacity-40">Salvar como nova versão</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function GradeMensal({ bloco, contas, onEditar, onEditarTodos, onRenomear, onRemover, onAdicionar }: {
+  bloco: string; contas: Conta[]
+  onEditar: PreencherProps['onEditar']; onEditarTodos: PreencherProps['onEditarTodos']; onRenomear: PreencherProps['onRenomear']
+  onRemover: PreencherProps['onRemover']; onAdicionar: PreencherProps['onAdicionar']
+}) {
+  // agrupa preservando a ordem de aparição do grupo
+  const grupos: { nome: string | null; linhas: Conta[] }[] = []
+  for (const c of contas) {
+    let g = grupos.find((x) => x.nome === (c.grupo ?? null))
+    if (!g) { g = { nome: c.grupo ?? null, linhas: [] }; grupos.push(g) }
+    g.linhas.push(c)
+  }
+  const totalBloco = zero12()
+  for (const c of contas) c.valores.forEach((v, i) => { totalBloco[i] += v })
+
+  const replicar = (c: Conta) => onEditarTodos(c.linha_chave, Array(12).fill(c.valores[0] || 0))
+  const reajustar = (c: Conta) => {
+    const ps = window.prompt('Reajuste de quantos % (ex.: 5)?', '5'); if (ps === null) return
+    const ms = window.prompt('A partir de qual mês? (1 = Jan … 12 = Dez)', '6'); if (ms === null) return
+    const pct = parseCell(ps) / 100; const de = Math.max(1, Math.min(12, Math.round(parseCell(ms)))) - 1
+    onEditarTodos(c.linha_chave, c.valores.map((v, i) => (i >= de ? Math.round(v * (1 + pct) * 100) / 100 : v)))
+  }
+
+  return (
+    <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-card">
+      <table className="w-auto border-collapse text-[11.5px]">
+        <thead>
+          <tr>
+            <th className="sticky left-0 z-10 bg-paper px-3 py-2 text-left text-[10px] font-bold uppercase tracking-wide text-muted">Conta</th>
+            {MESES.map((m) => <th key={m} className="bg-paper px-2 py-2 text-right text-[10px] font-bold uppercase text-muted">{m}</th>)}
+            <th className="bg-[#f1f0ec] px-3 py-2 text-right text-[10px] font-bold uppercase text-ink">Anual</th>
+            <th className="bg-paper px-2 py-2" />
+          </tr>
+        </thead>
+        <tbody>
+          {grupos.map((g) => {
+            const subt = zero12(); g.linhas.forEach((c) => c.valores.forEach((v, i) => { subt[i] += v }))
+            return (
+              <Fragment key={g.nome ?? '—'}>
+                {g.nome && (
+                  <tr className="bg-paper/60"><td className="sticky left-0 z-10 bg-paper/60 px-3 py-1 text-left text-[10.5px] font-bold uppercase tracking-wide text-ink" colSpan={14}>{g.nome}</td></tr>
+                )}
+                {g.linhas.map((c) => (
+                  <tr key={c.linha_chave} className="border-b border-line/50 hover:bg-paper/40">
+                    <td className="sticky left-0 z-10 bg-surface px-3 py-1 text-left">
+                      <input value={c.label} onChange={(e) => onRenomear(c.linha_chave, e.target.value)} className="w-52 rounded border border-transparent bg-transparent px-1 py-0.5 text-[11.5px] text-ink outline-none hover:border-line focus:border-ink/40 focus:bg-white" />
+                    </td>
+                    {c.valores.map((v, i) => <td key={i} className="px-1 py-0.5 text-right"><CelulaNum valor={v} onCommit={(nv) => onEditar(c.linha_chave, i, nv)} /></td>)}
+                    <td className="px-3 py-1 text-right font-semibold tabular-nums text-ink">{fmt0(c.valores.reduce((s, x) => s + x, 0))}</td>
+                    <td className="whitespace-nowrap px-2 py-1 text-right">
+                      <button onClick={() => replicar(c)} title="Repetir o valor de Janeiro nos 12 meses" className="px-1 text-muted hover:text-ink">↔</button>
+                      <button onClick={() => reajustar(c)} title="Reajuste % a partir de um mês" className="px-1 text-muted hover:text-ink">%</button>
+                      <button onClick={() => onRemover(c.linha_chave)} title="Remover conta" className="px-1 text-red-600 hover:text-red-800">✕</button>
+                    </td>
+                  </tr>
+                ))}
+                <tr><td className="px-3 py-1"><button onClick={() => onAdicionar(bloco, g.nome)} className="text-[11px] font-semibold text-ink underline decoration-dotted hover:opacity-70">+ adicionar conta{g.nome ? ` em ${g.nome}` : ''}</button></td><td colSpan={13} /></tr>
+              </Fragment>
+            )
+          })}
+          <tr className="border-t-2 border-line bg-paper font-bold text-ink">
+            <td className="sticky left-0 z-10 bg-paper px-3 py-2 text-left">Total</td>
+            {totalBloco.map((v, i) => <td key={i} className="px-2 py-2 text-right tabular-nums">{fmt0(v)}</td>)}
+            <td className="px-3 py-2 text-right tabular-nums">{fmt0(totalBloco.reduce((s, x) => s + x, 0))}</td>
+            <td />
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function PremissasEditor({ premissas, onPremissa }: { premissas: Premissas; onPremissa: (c: keyof Premissas, v: number) => void }) {
+  const grupos = Array.from(new Set(PREMISSAS_META.map((m) => m.grupo)))
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {grupos.map((g) => (
+        <div key={g} className="rounded-xl border border-line bg-surface p-3 shadow-card">
+          <h3 className="mb-2 text-[12px] font-bold text-ink">{g}</h3>
+          <div className="flex flex-col gap-1.5">
+            {PREMISSAS_META.filter((m) => m.grupo === g).map((m) => {
+              const val = premissas[m.chave]
+              return (
+                <label key={m.chave} className="flex items-center gap-2 text-[11.5px]">
+                  <span className="min-w-0 flex-1 text-muted">{m.label}</span>
+                  <input
+                    defaultValue={m.pct ? (val * 100).toLocaleString('pt-BR', { maximumFractionDigits: 4 }) : String(val).replace('.', ',')}
+                    onBlur={(e) => { const n = parseCell(e.target.value); onPremissa(m.chave, m.pct ? n / 100 : n) }}
+                    className="w-20 rounded border border-line bg-white px-1.5 py-0.5 text-right tabular-nums outline-none focus:border-ink/40" />
+                  <span className="w-3 text-[10px] text-muted">{m.pct ? '%' : ''}</span>
+                </label>
+              )
+            })}
+          </div>
+        </div>
+      ))}
     </div>
   )
 }
