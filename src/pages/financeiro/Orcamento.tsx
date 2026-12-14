@@ -82,7 +82,7 @@ function OrcamentoView() {
   const [erro, setErro] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const [view, setView] = useState<View>('comparativo')
-  const [regimeSel, setRegimeSel] = useState<RegimeId>('lp_com')
+  const [regimeSel, setRegimeSel] = useState<RegimeId>('lp_sem')
   const [painelAberto, setPainelAberto] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 

@@ -17,14 +17,15 @@
 export const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'] as const
 export type Vetor12 = number[] // sempre length 12 (Jan..Dez)
 
-export type RegimeId = 'lp' | 'simples_puro' | 'simples_h_com' | 'simples_h_sem' | 'lp_com'
+// Todos os cenários são SEM repasse de CBS/IBS (a empresa absorve o imposto na reforma).
+export type RegimeId = 'lp' | 'lucro_real' | 'simples_puro' | 'simples_h_sem' | 'lp_sem'
 export interface Regime { id: RegimeId; label: string; curto: string; reforma: boolean }
 export const REGIMES: Regime[] = [
   { id: 'lp', label: 'Lucro Presumido', curto: 'LP', reforma: false },
+  { id: 'lucro_real', label: 'Lucro Real', curto: 'Lucro Real', reforma: false },
   { id: 'simples_puro', label: 'Simples Nacional Puro', curto: 'Simples Puro', reforma: false },
-  { id: 'simples_h_com', label: 'Simples Híbrido — Com Repasse', curto: 'Simples H (Com)', reforma: true },
-  { id: 'simples_h_sem', label: 'Simples Híbrido — Sem Repasse', curto: 'Simples H (Sem)', reforma: true },
-  { id: 'lp_com', label: 'Lucro Presumido 2027 (Reforma)', curto: 'LP Reforma', reforma: true },
+  { id: 'simples_h_sem', label: 'Simples Híbrido (Reforma)', curto: 'Simples Híbrido', reforma: true },
+  { id: 'lp_sem', label: 'Lucro Presumido (Reforma)', curto: 'LP Reforma', reforma: true },
 ]
 
 /* ----------------------------- premissas ----------------------------- */
@@ -37,6 +38,7 @@ export interface Premissas {
   simples_parcela: number     // 720000 — parcela a deduzir (RBT12)
   simples_reducao_hibrido: number // 0.255 — redução do Simples no híbrido (IBS/CBS por fora)
   piscofins_pct: number       // 0.0365 — PIS/COFINS no LP (sobre receita líq. de ICMS)
+  pis_cofins_real: number     // 0.0925 — PIS/COFINS não-cumulativo no Lucro Real (crédito sobre a MP)
   presuncao_irpj: number      // 0.08  — base presumida IRPJ
   irpj_pct: number            // 0.15
   irpj_adicional_pct: number  // 0.10  — adicional sobre o que exceder o teto
@@ -51,7 +53,7 @@ export interface Premissas {
 export const PREMISSAS_PADRAO: Premissas = {
   comissao_pct: 0.07, mp_pct: 0.2375, icms_pct: 0.18,
   simples_nominal: 0.30, simples_parcela: 720000, simples_reducao_hibrido: 0.255,
-  piscofins_pct: 0.0365, presuncao_irpj: 0.08, irpj_pct: 0.15,
+  piscofins_pct: 0.0365, pis_cofins_real: 0.0925, presuncao_irpj: 0.08, irpj_pct: 0.15,
   irpj_adicional_pct: 0.10, irpj_adicional_teto: 20000, presuncao_csll: 0.12, csll_pct: 0.09,
   repasse_cbs_ibs: 0.113, folha_direta_lp: 60925, folha_direta_simples: 49883,
 }
@@ -65,6 +67,7 @@ export const PREMISSAS_META: { chave: keyof Premissas; label: string; grupo: str
   { chave: 'simples_parcela', label: 'Simples — parcela a deduzir (RBT12)', grupo: 'Simples' },
   { chave: 'simples_reducao_hibrido', label: 'Simples híbrido — redução', grupo: 'Simples', pct: true },
   { chave: 'piscofins_pct', label: 'PIS/COFINS (LP, s/ receita líq. ICMS)', grupo: 'Lucro Presumido', pct: true },
+  { chave: 'pis_cofins_real', label: 'PIS/COFINS não-cumulativo (Lucro Real)', grupo: 'Lucro Real', pct: true },
   { chave: 'presuncao_irpj', label: 'IRPJ — base presumida', grupo: 'Lucro Presumido', pct: true },
   { chave: 'irpj_pct', label: 'IRPJ — alíquota', grupo: 'Lucro Presumido', pct: true },
   { chave: 'irpj_adicional_pct', label: 'IRPJ — adicional', grupo: 'Lucro Presumido', pct: true },
@@ -98,36 +101,39 @@ const sub = (a: Vetor12, b: Vetor12): Vetor12 => a.map((x, i) => x - b[i])
 /* ------------------------- motor de impostos ------------------------- *
  * Imposto do mês para um regime. `rec` = receita bruta base do mês (sem
  * repasse); `mp` = MP e embalagem do mês. Reconciliado ao centavo. */
+// Impostos SOBRE A RECEITA (Presumido/Simples/Reforma). O Lucro Real tributa o
+// lucro efetivo e é calculado em calcularCenario (precisa da DRE inteira).
 export function impostosMes(regime: RegimeId, rec: number, mp: number, p: Premissas): number {
   const icmsLiq = rec * p.icms_pct - mp * p.icms_pct
-  const irpjCsll = rec * p.presuncao_irpj * p.irpj_pct
-    + Math.max(rec * p.presuncao_irpj - p.irpj_adicional_teto, 0) * p.irpj_adicional_pct
-    + rec * p.presuncao_csll * p.csll_pct
+  const irpjCsllPresumido = (r: number) => r * p.presuncao_irpj * p.irpj_pct
+    + Math.max(r * p.presuncao_irpj - p.irpj_adicional_teto, 0) * p.irpj_adicional_pct
+    + r * p.presuncao_csll * p.csll_pct
   const aliqSimples = (base: number) => base * (p.simples_nominal - p.simples_parcela / (base * 12))
   switch (regime) {
     case 'lp':
-      return (rec - rec * p.icms_pct) * p.piscofins_pct + icmsLiq + irpjCsll
+      return (rec - rec * p.icms_pct) * p.piscofins_pct + icmsLiq + irpjCsllPresumido(rec)
     case 'simples_puro':
       return aliqSimples(rec) + icmsLiq
-    case 'simples_h_com':
-      return aliqSimples(rec) * (1 - p.simples_reducao_hibrido) + icmsLiq - mp * p.repasse_cbs_ibs
     case 'simples_h_sem': {
-      const r2 = rec / (1 + p.repasse_cbs_ibs)
-      const icms2 = r2 * p.icms_pct - mp * p.icms_pct
-      return aliqSimples(r2) * (1 - p.simples_reducao_hibrido) + icms2 - mp * p.repasse_cbs_ibs
+      const rd = rec / (1 + p.repasse_cbs_ibs)   // receita "desinflada" (CBS/IBS absorvido)
+      return aliqSimples(rd) * (1 - p.simples_reducao_hibrido) + (rd * p.icms_pct - mp * p.icms_pct) - mp * p.repasse_cbs_ibs
     }
-    case 'lp_com':
-      return icmsLiq + irpjCsll - mp * p.repasse_cbs_ibs
+    case 'lp_sem': {
+      const rd = rec / (1 + p.repasse_cbs_ibs)   // LP pós-reforma SEM repasse (análogo ao híbrido): sem PIS/COFINS, com crédito CBS/IBS
+      return (rd * p.icms_pct - mp * p.icms_pct) + irpjCsllPresumido(rd) - mp * p.repasse_cbs_ibs
+    }
+    case 'lucro_real':
+      return 0   // calculado em calcularCenario (depende do lucro antes do IR)
   }
 }
 
 const folhaDiretaMes = (regime: RegimeId, p: Premissas) =>
-  regime === 'lp' || regime === 'lp_com' ? p.folha_direta_lp : p.folha_direta_simples
+  regime === 'simples_puro' || regime === 'simples_h_sem' ? p.folha_direta_simples : p.folha_direta_lp
 
-// CBS/IBS "por fora" absorvido como dedução: só no híbrido Sem Repasse (a
-// empresa não embute no preço, então come o imposto). Nos demais é pass-through.
+// CBS/IBS "por fora" absorvido como dedução: nos cenários SEM repasse da reforma
+// (a empresa não embute no preço, então come o imposto).
 const cbsAbsorvidoMes = (regime: RegimeId, rec: number, p: Premissas) =>
-  regime === 'simples_h_sem' ? (rec / (1 + p.repasse_cbs_ibs)) * p.repasse_cbs_ibs : 0
+  regime === 'simples_h_sem' || regime === 'lp_sem' ? (rec / (1 + p.repasse_cbs_ibs)) * p.repasse_cbs_ibs : 0
 
 /* --------------------------- DRE do cenário --------------------------- */
 export type TipoLinha = 'input' | 'calc' | 'subtotal' | 'resultado'
@@ -153,13 +159,24 @@ export function calcularCenario(base: BaseOperacional, p: Premissas, regime: Reg
   const receita = base.receita
   const comissoes = mul(receita, p.comissao_pct)
   const mp = mul(receita, p.mp_pct)
-  const impostos = receita.map((r, i) => impostosMes(regime, r, mp[i], p))
-  const cbsAbs = receita.map((r) => cbsAbsorvidoMes(regime, r, p))
   const folha = receita.map(() => folhaDiretaMes(regime, p))
+  const cmv = add(add(mp, folha), base.outrosCustos)
+  const cbsAbs = receita.map((r) => cbsAbsorvidoMes(regime, r, p))
+
+  const impostos = receita.map((rec, i) => {
+    if (regime !== 'lucro_real') return impostosMes(regime, rec, mp[i], p)
+    // Lucro Real: tributa o LUCRO EFETIVO (não a presunção). PIS/COFINS não-cumulativo
+    // com crédito sobre a MP; IRPJ/CSLL sobre o lucro antes do IR (depende da DRE inteira).
+    const pisCofins = p.pis_cofins_real * (rec - mp[i])
+    const icms = rec * p.icms_pct - mp[i] * p.icms_pct
+    const lucroAntesIR = rec - comissoes[i] - base.devolucoes[i] - pisCofins - icms - cmv[i] - base.despesasGA[i] - base.financeiro[i]
+    const baseIR = Math.max(lucroAntesIR, 0)
+    const irpj = baseIR * p.irpj_pct + Math.max(baseIR - p.irpj_adicional_teto, 0) * p.irpj_adicional_pct
+    return pisCofins + icms + irpj + baseIR * p.csll_pct
+  })
 
   const deducoes = add(add(comissoes, base.devolucoes), impostos)
   const receitaLiq = sub(sub(receita, deducoes), cbsAbs)
-  const cmv = add(add(mp, folha), base.outrosCustos)
   const lucroBruto = sub(receitaLiq, cmv)
   const ebitda = sub(lucroBruto, base.despesasGA)
   const resultado = sub(sub(ebitda, base.financeiro), base.capex)
@@ -253,28 +270,33 @@ export function explicarRegime(regime: RegimeId, p: Premissas): ExplicacaoRegime
           icms, irpj, csll,
         ],
       }
+    case 'lucro_real':
+      return {
+        resumo: 'Lucro Real: tributa o LUCRO EFETIVO (não a presunção). PIS/COFINS no regime não-cumulativo (com crédito sobre insumos), e IRPJ/CSLL sobre o lucro contábil antes do IR.',
+        itens: [
+          { imposto: 'PIS/COFINS (não-cumulativo)', descricao: `${pc(p.pis_cofins_real)} sobre a receita, creditando ${pc(p.pis_cofins_real)} sobre a matéria-prima.` },
+          icms,
+          { imposto: 'IRPJ', descricao: `${pc(p.irpj_pct)} sobre o lucro antes do IR, mais adicional de ${pc(p.irpj_adicional_pct)} sobre o que exceder ${rs(p.irpj_adicional_teto)}/mês.` },
+          { imposto: 'CSLL', descricao: `${pc(p.csll_pct)} sobre o lucro antes do IR.` },
+        ],
+        nota: 'Diferente dos demais, aqui o IRPJ/CSLL dependem do lucro efetivo — então despesas, folha e resultado financeiro impactam diretamente o imposto.',
+      }
     case 'simples_puro':
       return {
         resumo: 'Simples Nacional "puro": um único imposto (DAS) com alíquota efetiva pela faixa de faturamento, somado ao ICMS.',
         itens: [das(false, false), icms],
       }
-    case 'simples_h_com':
-      return {
-        resumo: 'Simples Híbrido na fase da reforma, COM repasse: a parcela de CBS/IBS sai do DAS e é cobrada por fora (do cliente), e a empresa toma crédito de CBS/IBS.',
-        itens: [das(true, false), icms, creditoCbs],
-        nota: 'Como o CBS/IBS é repassado ao preço, ele é pass-through: entra na receita e sai como dedução, sem afetar a margem.',
-      }
     case 'simples_h_sem':
       return {
-        resumo: 'Simples Híbrido na fase da reforma, SEM repasse: a empresa NÃO embute o CBS/IBS no preço — absorve o imposto.',
+        resumo: 'Simples Híbrido na fase da reforma (sem repasse): a parcela de CBS/IBS sai do DAS e a empresa NÃO embute o imposto no preço — absorve o CBS/IBS, tomando crédito sobre a matéria-prima.',
         itens: [das(true, true), { ...icms, descricao: `${pc(p.icms_pct)} sobre a receita desinflada, abatendo crédito de ${pc(p.icms_pct)} sobre a matéria-prima.` }, creditoCbs],
         nota: 'Por não repassar, o CBS/IBS é absorvido como dedução e reduz a Receita Líquida (e a margem).',
       }
-    case 'lp_com':
+    case 'lp_sem':
       return {
-        resumo: 'Lucro Presumido pós-reforma: sai o PIS/COFINS (substituído pelo novo sistema CBS/IBS) e entra o crédito de CBS/IBS sobre a matéria-prima. IRPJ, CSLL e ICMS seguem como no Presumido atual.',
-        itens: [icms, irpj, csll, creditoCbs],
-        nota: 'Em relação ao Lucro Presumido atual, o ganho vem de retirar o PIS/COFINS e passar a creditar CBS/IBS.',
+        resumo: 'Lucro Presumido pós-reforma (sem repasse): sai o PIS/COFINS (substituído pelo CBS/IBS) e entra o crédito de CBS/IBS sobre a matéria-prima. A empresa absorve o CBS/IBS (não repassa ao preço). IRPJ, CSLL e ICMS seguem a lógica do Presumido.',
+        itens: [{ ...icms, descricao: `${pc(p.icms_pct)} sobre a receita desinflada, abatendo crédito de ${pc(p.icms_pct)} sobre a matéria-prima.` }, irpj, csll, creditoCbs],
+        nota: 'Construído por analogia ao Simples Híbrido sem repasse (não havia este cenário na planilha) — vale conferir o número.',
       }
   }
 }
