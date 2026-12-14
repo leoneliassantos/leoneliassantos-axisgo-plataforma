@@ -14,7 +14,7 @@ import { parseOrcamentoFile } from './orcamentoImport'
 /* Conta = uma linha do detalhe (editável), com os 12 meses pivotados. */
 interface Conta { bloco: string; grupo: string | null; linha_chave: string; label: string; ordem: number; valores: number[] }
 const contasParaLinhas = (contas: Conta[]): LinhaBanco[] =>
-  contas.flatMap((c) => c.valores.map((v, i) => ({ bloco: c.bloco, linha_chave: c.linha_chave, mes: i + 1, valor: v })))
+  contas.flatMap((c) => c.valores.map((v, i) => ({ bloco: c.bloco, grupo: c.grupo, linha_chave: c.linha_chave, mes: i + 1, valor: v })))
 // blocos editáveis nos ambientes de preenchimento (slug → rótulo)
 const AMBIENTES: { bloco: string; nome: string }[] = [
   { bloco: 'receita', nome: 'Receita' },
@@ -232,6 +232,10 @@ function OrcamentoView() {
     setContas((cs) => cs && cs.map((c) => (c.linha_chave === chave ? { ...c, label } : c)))
     setSujo(true)
   }, [])
+  const editarDestino = useCallback((chave: string, destino: string) => {
+    setContas((cs) => cs && cs.map((c) => (c.linha_chave === chave ? { ...c, grupo: destino } : c)))
+    setSujo(true)
+  }, [])
   const removerConta = useCallback((chave: string) => {
     setContas((cs) => cs && cs.filter((c) => c.linha_chave !== chave)); setSujo(true)
   }, [])
@@ -295,7 +299,7 @@ function OrcamentoView() {
         <Preencher
           contas={contas} premissas={premissas} detalhada={detalhada} sujo={sujo} busy={busy}
           onEditar={editarConta} onEditarTodos={editarContaTodos} onRenomear={renomearConta}
-          onRemover={removerConta} onAdicionar={adicionarConta} onPremissa={editarPremissa}
+          onRemover={removerConta} onAdicionar={adicionarConta} onPremissa={editarPremissa} onDestino={editarDestino}
           onSalvar={salvar} onSalvarNova={salvarComoNova} onReimportar={() => fileRef.current?.click()}
         />
       ) : view === 'comparativo' ? (
@@ -527,6 +531,7 @@ interface PreencherProps {
   onRemover: (chave: string) => void
   onAdicionar: (bloco: string, grupo: string | null) => void
   onPremissa: (chave: keyof Premissas, valor: number) => void
+  onDestino: (chave: string, destino: string) => void
   onSalvar: () => void; onSalvarNova: () => void; onReimportar: () => void
 }
 function Preencher(p: PreencherProps) {
@@ -558,7 +563,7 @@ function Preencher(p: PreencherProps) {
         <PremissasEditor premissas={p.premissas} onPremissa={p.onPremissa} />
       ) : amb === 'folha' ? (
         <>
-          <GradeMensal bloco="folha" rotuloItem="pessoa" contas={p.contas.filter((c) => c.bloco === 'folha')} onEditar={p.onEditar} onEditarTodos={p.onEditarTodos} onRenomear={p.onRenomear} onRemover={p.onRemover} onAdicionar={p.onAdicionar} />
+          <FolhaGrade contas={p.contas.filter((c) => c.bloco === 'folha')} onEditar={p.onEditar} onEditarTodos={p.onEditarTodos} onRenomear={p.onRenomear} onRemover={p.onRemover} onAdicionar={p.onAdicionar} onDestino={p.onDestino} />
           <FolhaResumo salarioAnual={p.contas.filter((c) => c.bloco === 'folha').reduce((s, c) => s + c.valores.reduce((a, b) => a + b, 0), 0)} premissas={p.premissas} />
         </>
       ) : (
@@ -581,6 +586,68 @@ function Preencher(p: PreencherProps) {
           <button onClick={p.onSalvarNova} disabled={p.busy} className="rounded-lg border border-line bg-surface px-3 py-1.5 text-[12px] font-bold text-ink transition hover:bg-paper disabled:opacity-40">Salvar como nova versão</button>
         </div>
       </div>
+    </div>
+  )
+}
+
+/* Folha: uma pessoa por linha, com NOME + DESTINO (Custo/SG&A) + salário mês a mês. */
+function FolhaGrade({ contas, onEditar, onEditarTodos, onRenomear, onRemover, onAdicionar, onDestino }: {
+  contas: Conta[]
+  onEditar: PreencherProps['onEditar']; onEditarTodos: PreencherProps['onEditarTodos']; onRenomear: PreencherProps['onRenomear']
+  onRemover: PreencherProps['onRemover']; onAdicionar: PreencherProps['onAdicionar']; onDestino: PreencherProps['onDestino']
+}) {
+  const totCusto = zero12(), totDesp = zero12()
+  for (const c of contas) c.valores.forEach((v, i) => { (c.grupo === 'despesa' ? totDesp : totCusto)[i] += v })
+  const replicar = (c: Conta) => onEditarTodos(c.linha_chave, Array(12).fill(c.valores[0] || 0))
+  const reajustar = (c: Conta) => {
+    const ps = window.prompt('Reajuste de quantos % (ex.: 5)?', '5'); if (ps === null) return
+    const ms = window.prompt('A partir de qual mês? (1 = Jan … 12 = Dez)', '6'); if (ms === null) return
+    const pct = parseCell(ps) / 100; const de = Math.max(1, Math.min(12, Math.round(parseCell(ms)))) - 1
+    onEditarTodos(c.linha_chave, c.valores.map((v, i) => (i >= de ? Math.round(v * (1 + pct) * 100) / 100 : v)))
+  }
+  const TotRow = ({ lbl, vals, cor }: { lbl: string; vals: number[]; cor: string }) => (
+    <tr className="border-t border-line bg-paper/70 font-semibold" style={{ color: cor }}>
+      <td className="sticky left-0 z-10 bg-paper/70 px-3 py-1.5 text-left text-[11px]">{lbl}</td>
+      {vals.map((v, i) => <td key={i} className="px-2 py-1.5 text-right tabular-nums">{fmt0(v)}</td>)}
+      <td className="px-3 py-1.5 text-right tabular-nums">{fmt0(vals.reduce((s, x) => s + x, 0))}</td>
+      <td />
+    </tr>
+  )
+  return (
+    <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-card">
+      <table className="w-auto border-collapse text-[11.5px]">
+        <thead>
+          <tr>
+            <th className="sticky left-0 z-10 bg-paper px-3 py-2 text-left text-[10px] font-bold uppercase tracking-wide text-muted">Pessoa / destino</th>
+            {MESES.map((m) => <th key={m} className="bg-paper px-2 py-2 text-right text-[10px] font-bold uppercase text-muted">{m}</th>)}
+            <th className="bg-[#f1f0ec] px-3 py-2 text-right text-[10px] font-bold uppercase text-ink">Anual</th>
+            <th className="bg-paper px-2 py-2" />
+          </tr>
+        </thead>
+        <tbody>
+          {contas.map((c) => (
+            <tr key={c.linha_chave} className="border-b border-line/50 hover:bg-paper/40">
+              <td className="sticky left-0 z-10 bg-surface px-3 py-1 text-left">
+                <input value={c.label} onChange={(e) => onRenomear(c.linha_chave, e.target.value)} placeholder="Nome da pessoa" className="block w-56 rounded border border-transparent bg-transparent px-1 py-0.5 text-[11.5px] font-medium text-ink outline-none hover:border-line focus:border-ink/40 focus:bg-white" />
+                <select value={c.grupo === 'despesa' ? 'despesa' : 'custo'} onChange={(e) => onDestino(c.linha_chave, e.target.value)} className="mt-0.5 w-56 rounded border border-line bg-white px-1 py-0.5 text-[10.5px] font-semibold text-muted outline-none focus:border-ink/40">
+                  <option value="custo">→ Custo (Pessoal Direto / fábrica)</option>
+                  <option value="despesa">→ Despesas SG&amp;A (Despesas com Pessoal)</option>
+                </select>
+              </td>
+              {c.valores.map((v, i) => <td key={i} className="px-1 py-0.5 text-right"><CelulaNum valor={v} onCommit={(nv) => onEditar(c.linha_chave, i, nv)} /></td>)}
+              <td className="px-3 py-1 text-right font-semibold tabular-nums text-ink">{fmt0(c.valores.reduce((s, x) => s + x, 0))}</td>
+              <td className="whitespace-nowrap px-2 py-1 text-right">
+                <button onClick={() => replicar(c)} title="Repetir o salário de Janeiro nos 12 meses" className="px-1 text-muted hover:text-ink">↔</button>
+                <button onClick={() => reajustar(c)} title="Reajuste % a partir de um mês" className="px-1 text-muted hover:text-ink">%</button>
+                <button onClick={() => onRemover(c.linha_chave)} title="Remover pessoa" className="px-1 text-red-600 hover:text-red-800">✕</button>
+              </td>
+            </tr>
+          ))}
+          <tr><td className="sticky left-0 z-10 bg-surface px-3 py-1.5"><button onClick={() => onAdicionar('folha', 'custo')} className="text-[11.5px] font-semibold text-ink underline decoration-dotted hover:opacity-70">+ adicionar pessoa</button></td><td colSpan={13} /></tr>
+          <TotRow lbl="Total salários → Custo (fábrica)" vals={totCusto} cor={COR_POS} />
+          <TotRow lbl="Total salários → Despesas SG&A" vals={totDesp} cor={COR_IMP} />
+        </tbody>
+      </table>
     </div>
   )
 }

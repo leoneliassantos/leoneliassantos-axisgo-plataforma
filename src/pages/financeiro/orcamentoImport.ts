@@ -90,8 +90,9 @@ export async function parseOrcamentoFile(file: File): Promise<ResultadoImport> {
 
   // Folha: a aba base vem zerada. Semeia UM salário de exemplo (bloco folha guarda SALÁRIOS;
   // os encargos são calculados pelo motor). O Leon substitui pelas pessoas reais na tela.
+  // grupo guarda o DESTINO da folha: 'custo' (CMV/fábrica) ou 'despesa' (SG&A).
   const o = ordem++
-  for (let i = 0; i < 12; i++) linhas.push({ bloco: 'folha', grupo: 'Folha', linha_chave: 'pessoal-direto-fabrica', label: 'Pessoal Direto (Fábrica) — substituir pelas pessoas', ordem: o, mes: i + 1, valor: FOLHA_SALARIO_PADRAO })
+  for (let i = 0; i < 12; i++) linhas.push({ bloco: 'folha', grupo: 'custo', linha_chave: 'pessoal-direto-fabrica', label: 'Pessoal Direto (Fábrica) — substituir pelas pessoas', ordem: o, mes: i + 1, valor: FOLHA_SALARIO_PADRAO })
 
   const receitaAnual = linhas.filter((l) => l.bloco === 'receita').reduce((s, l) => s + l.valor, 0)
   const nContas = new Set(linhas.map((l) => l.linha_chave)).size

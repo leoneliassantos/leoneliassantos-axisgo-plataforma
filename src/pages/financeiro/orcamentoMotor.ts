@@ -95,23 +95,27 @@ export const PREMISSAS_META: { chave: keyof Premissas; label: string; grupo: str
 export interface BaseOperacional {
   receita: Vetor12          // Receitas (bruta, sem repasse)
   devolucoes: Vetor12       // Devoluções de vendas
-  folha: Vetor12            // Folha BASE da fábrica (sem encargo patronal — o motor aplica por regime)
+  folhaCusto: Vetor12       // Folha-base roteada p/ CUSTOS (Pessoal Direto / fábrica) — salários, sem encargo
+  folhaDespesa: Vetor12     // Folha-base roteada p/ SG&A (Despesas com Pessoal) — salários, sem encargo
   outrosCustos: Vetor12     // Custos diretos além de MP e folha (frete, gás, PJ…)
-  despesasGA: Vetor12       // Total de Despesas Gerais e Administrativas
+  despesasGA: Vetor12       // Despesas Gerais e Administrativas (contas; a folha-SG&A é somada à parte)
   financeiro: Vetor12       // Resultado Financeiro (empréstimos etc.)
   capex: Vetor12            // Máquinas e Equipamentos (CAPEX)
 }
+
+// destino da folha de uma pessoa (gravado em grupo da linha): 'custo' (CMV) | 'despesa' (SG&A)
+export type DestinoFolha = 'custo' | 'despesa'
 
 export const zero12 = (): Vetor12 => Array(12).fill(0)
 
 // Linha crua vinda do banco (fin_orcamento_linhas). bloco novo (detalhe) OU, em versões
 // antigas, só agregados por linha_chave. baseDeLinhas aceita os dois formatos.
-export interface LinhaBanco { bloco?: string | null; linha_chave?: string | null; mes: number; valor: number }
+export interface LinhaBanco { bloco?: string | null; grupo?: string | null; linha_chave?: string | null; mes: number; valor: number }
 
 /* Agrega o DETALHE (ou os agregados antigos) na BaseOperacional que o motor consome. */
 export function baseDeLinhas(linhas: LinhaBanco[]): BaseOperacional {
   const acc: Record<string, Vetor12> = {
-    receita: zero12(), devolucoes: zero12(), folha: zero12(), custo: zero12(),
+    receita: zero12(), devolucoes: zero12(), folhaCusto: zero12(), folhaDespesa: zero12(), custo: zero12(),
     despesa: zero12(), financeiro: zero12(), capex: zero12(),
   }
   for (const l of linhas) {
@@ -123,7 +127,7 @@ export function baseDeLinhas(linhas: LinhaBanco[]): BaseOperacional {
     // formato novo (detalhe por bloco)
     if (b === 'receita') acc.receita[m] += v
     else if (b === 'deducao') acc.devolucoes[m] += v
-    else if (b === 'folha') acc.folha[m] += v
+    else if (b === 'folha') { if ((l.grupo || '').toString() === 'despesa') acc.folhaDespesa[m] += v; else acc.folhaCusto[m] += v }
     else if (b === 'custo') acc.custo[m] += v
     else if (b === 'despesa') acc.despesa[m] += v
     else if (b === 'financeiro') acc.financeiro[m] += v
@@ -137,7 +141,7 @@ export function baseDeLinhas(linhas: LinhaBanco[]): BaseOperacional {
     else if (ch === 'capex') acc.capex[m] += v
   }
   return {
-    receita: acc.receita, devolucoes: acc.devolucoes, folha: acc.folha,
+    receita: acc.receita, devolucoes: acc.devolucoes, folhaCusto: acc.folhaCusto, folhaDespesa: acc.folhaDespesa,
     outrosCustos: acc.custo, despesasGA: acc.despesa, financeiro: acc.financeiro, capex: acc.capex,
   }
 }
@@ -218,8 +222,13 @@ export function calcularCenario(base: BaseOperacional, p: Premissas, regime: Reg
   const receita = base.receita
   const comissoes = mul(receita, p.comissao_pct)
   const mp = mul(receita, p.mp_pct)
-  const folha = base.folha.map((s) => s * (1 + encargosComuns(p) + patronalRegime(regime, p)))
-  const cmv = add(add(mp, folha), base.outrosCustos)
+  // Folha: custo = salário × (1 + encargos comuns + patronal do regime). Roteada por destino:
+  // folhaCusto entra no CMV (Pessoal Direto); folhaDespesa entra em Despesas G&A (SG&A).
+  const folhaFator = 1 + encargosComuns(p) + patronalRegime(regime, p)
+  const folhaCusto = base.folhaCusto.map((s) => s * folhaFator)
+  const folhaDespesa = base.folhaDespesa.map((s) => s * folhaFator)
+  const cmv = add(add(mp, folhaCusto), base.outrosCustos)
+  const despesasGA = add(base.despesasGA, folhaDespesa)
   const cbsAbs = receita.map((r) => cbsAbsorvidoMes(regime, r, p))
 
   const impostos = receita.map((rec, i) => {
@@ -228,7 +237,7 @@ export function calcularCenario(base: BaseOperacional, p: Premissas, regime: Reg
     // com crédito sobre a MP; IRPJ/CSLL sobre o lucro antes do IR (depende da DRE inteira).
     const pisCofins = p.pis_cofins_real * (rec - mp[i])
     const icms = rec * p.icms_pct - mp[i] * p.icms_pct
-    const lucroAntesIR = rec - comissoes[i] - base.devolucoes[i] - pisCofins - icms - cmv[i] - base.despesasGA[i] - base.financeiro[i]
+    const lucroAntesIR = rec - comissoes[i] - base.devolucoes[i] - pisCofins - icms - cmv[i] - despesasGA[i] - base.financeiro[i]
     const baseIR = Math.max(lucroAntesIR, 0)
     const irpj = baseIR * p.irpj_pct + Math.max(baseIR - p.irpj_adicional_teto, 0) * p.irpj_adicional_pct
     return pisCofins + icms + irpj + baseIR * p.csll_pct
@@ -237,7 +246,7 @@ export function calcularCenario(base: BaseOperacional, p: Premissas, regime: Reg
   const deducoes = add(add(comissoes, base.devolucoes), impostos)
   const receitaLiq = sub(sub(receita, deducoes), cbsAbs)
   const lucroBruto = sub(receitaLiq, cmv)
-  const ebitda = sub(lucroBruto, base.despesasGA)
+  const ebitda = sub(lucroBruto, despesasGA)
   const resultado = sub(sub(ebitda, base.financeiro), base.capex)
 
   const rlAnual = soma(receitaLiq)
@@ -254,11 +263,11 @@ export function calcularCenario(base: BaseOperacional, p: Premissas, regime: Reg
     L('cbs_absorvido', 'CBS/IBS absorvido', 'calc', 1, cbsAbs),
     L('receita_liquida', 'Receita Líquida', 'subtotal', 0, receitaLiq),
     L('mp', 'MP e embalagem', 'calc', 1, mp),
-    L('folha_direta', 'Pessoal Direto (Fábrica)', 'calc', 1, folha),
+    L('folha_direta', 'Pessoal Direto (Fábrica)', 'calc', 1, folhaCusto),
     L('outros_custos', 'Outros custos diretos', 'input', 1, base.outrosCustos),
     L('cmv', 'Custos Diretos — CMV', 'subtotal', 0, cmv, true),
     L('lucro_bruto', 'Lucro Bruto', 'subtotal', 0, lucroBruto, true),
-    L('despesas_ga', 'Despesas Gerais e Administrativas', 'input', 0, base.despesasGA, true),
+    L('despesas_ga', 'Despesas Gerais e Administrativas', 'input', 0, despesasGA, true),
     L('ebitda', 'EBITDA', 'resultado', 0, ebitda, true),
     L('financeiro', 'Resultado Financeiro', 'input', 0, base.financeiro),
     L('capex', 'Máquinas e Equipamentos (CAPEX)', 'input', 0, base.capex),
