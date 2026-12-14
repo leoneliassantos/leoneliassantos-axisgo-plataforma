@@ -621,7 +621,8 @@ function OrcadoView() {
       const total = novo.reduce((s, r) => s + r.valor, 0)
       const ok = window.confirm(
         `ATUALIZAR ${titulo}\n\nIsto substitui APENAS as ${tipo === 'entrada' ? 'entradas' : 'saídas'} atuais pelos ${novo.length} títulos deste arquivo ` +
-        `(total em aberto R$ ${fmt2(total)}). O outro lado (${tipo === 'entrada' ? 'saídas' : 'entradas'}) NÃO é tocado.\n\nDeseja continuar?`,
+        `(total em aberto R$ ${fmt2(total)}). O outro lado (${tipo === 'entrada' ? 'saídas' : 'entradas'}) NÃO é tocado.\n\n` +
+        `Os reagendamentos manuais ${tipo === 'entrada' ? 'das entradas' : 'das saídas'} também são descartados — a base nova já reflete o Omie.\n\nDeseja continuar?`,
       )
       if (!ok) { setAviso('Atualização cancelada — a base atual foi mantida.'); setBusy(false); return }
 
@@ -629,13 +630,16 @@ function OrcadoView() {
         const payload = novo.map(payloadDe)
         const { error } = await supabase.rpc('fin_orcado_replace', { p_tipo: tipo, p_rows: payload })
         if (error) throw new Error(error.message)
-        await reconciliar()   // Omie pode ter aplicado reagendamentos → atualiza o status antes de recarregar.
+        await reconciliar()   // reconcilia o status dos reagendamentos que restaram (o outro lado).
         await carregar()
       } else {
-        // modo demo: substitui só o tipo em memória
+        // modo demo: substitui só o tipo em memória E descarta os reagendamentos daquele lado.
+        const reagRestante = reagendamentos.filter((x) => x.tipo !== tipo)
+        setReagendamentos(reagRestante)
+        const m = new Map(reagRestante.map((x) => [x.chave, x]))
         setRows((prev) => [
           ...prev.filter((r) => r.tipo !== tipo),
-          ...novo.map((r) => montarTitulo(r, catMap, reagMapState)),
+          ...novo.map((r) => montarTitulo(r, catMap, m)),
         ])
       }
       setAviso(`${titulo} atualizadas: ${novo.length} títulos (R$ ${fmt2(total)} em aberto).`)

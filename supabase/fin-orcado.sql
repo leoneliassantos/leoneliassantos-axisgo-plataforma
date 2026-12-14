@@ -65,6 +65,13 @@ begin
   if p_tipo not in ('entrada','saida') then raise exception 'tipo inválido (use entrada/saida).'; end if;
 
   delete from public.fin_orcado_titulos where tipo = p_tipo;
+  -- Base nova = 100% igual ao Omie: descarta também os reagendamentos manuais DESTE lado
+  -- (o que foi reagendado na plataforma já foi aplicado no Omie, então a base nova já traz
+  -- a data certa — persistir o reagendamento só geraria divergência). Guard p/ instância que
+  -- ainda não tenha a tabela de reagendamentos (delta fin-orcado-reagendamento.sql).
+  if to_regclass('public.fin_orcado_reagendamentos') is not null then
+    delete from public.fin_orcado_reagendamentos where tipo = p_tipo;
+  end if;
 
   insert into public.fin_orcado_titulos
     (tipo, previsao, vencimento, emissao, razao_social, cnpj_cpf, tags, categoria,
