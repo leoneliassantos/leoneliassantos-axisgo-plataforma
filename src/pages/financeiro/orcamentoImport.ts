@@ -11,7 +11,7 @@
  *  base vem com Pessoal Direto zerado).
  * ==================================================================== */
 import type { Premissas } from './orcamentoMotor'
-import { PREMISSAS_PADRAO, FOLHA_BASE_PADRAO } from './orcamentoMotor'
+import { PREMISSAS_PADRAO, FOLHA_SALARIO_PADRAO } from './orcamentoMotor'
 
 export interface LinhaImport {
   bloco: string; grupo: string | null; linha_chave: string; label: string; ordem: number; mes: number; valor: number
@@ -88,9 +88,10 @@ export async function parseOrcamentoFile(file: File): Promise<ResultadoImport> {
 
   if (!linhas.some((l) => l.bloco === 'receita')) throw new Error('não encontrei a linha "Receitas" na aba DRE. Confira se é a planilha de budget correta.')
 
-  // Folha: a aba base vem zerada — semeia uma linha de folha-base para o Leon detalhar na tela.
+  // Folha: a aba base vem zerada. Semeia UM salário de exemplo (bloco folha guarda SALÁRIOS;
+  // os encargos são calculados pelo motor). O Leon substitui pelas pessoas reais na tela.
   const o = ordem++
-  for (let i = 0; i < 12; i++) linhas.push({ bloco: 'folha', grupo: 'Folha', linha_chave: 'pessoal-direto-fabrica', label: 'Pessoal Direto (Fábrica) — 13 func.', ordem: o, mes: i + 1, valor: FOLHA_BASE_PADRAO })
+  for (let i = 0; i < 12; i++) linhas.push({ bloco: 'folha', grupo: 'Folha', linha_chave: 'pessoal-direto-fabrica', label: 'Pessoal Direto (Fábrica) — substituir pelas pessoas', ordem: o, mes: i + 1, valor: FOLHA_SALARIO_PADRAO })
 
   const receitaAnual = linhas.filter((l) => l.bloco === 'receita').reduce((s, l) => s + l.valor, 0)
   const nContas = new Set(linhas.map((l) => l.linha_chave)).size

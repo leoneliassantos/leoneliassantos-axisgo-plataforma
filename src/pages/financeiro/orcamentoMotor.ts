@@ -46,9 +46,12 @@ export interface Premissas {
   presuncao_csll: number      // 0.12  — base presumida CSLL
   csll_pct: number            // 0.09
   repasse_cbs_ibs: number     // 0.113 — crédito/repasse CBS-IBS sobre a MP (reforma)
-  encargo_patronal: number    // 0.2214 — CPP patronal (INSS) sobre a folha, aplicado nos regimes
-                              //          que recolhem por fora (LP, Lucro Real); no Simples o CPP
-                              //          está dentro do DAS. Reproduz folha LP 60.925 a partir da base 49.883.
+  // Encargos sobre a FOLHA (% do salário). FGTS/13º/férias incidem em TODOS os regimes;
+  // o patronal (INSS/CPP) só no LP e no Lucro Real (no Simples está dentro do DAS).
+  patronal_pct: number        // 0.20   — INSS patronal (só LP / Lucro Real)
+  fgts_pct: number            // 0.08
+  decimo_pct: number          // 0.0833 — 13º (1/12)
+  ferias_pct: number          // 0.1111 — férias + 1/3
 }
 
 export const PREMISSAS_PADRAO: Premissas = {
@@ -56,10 +59,11 @@ export const PREMISSAS_PADRAO: Premissas = {
   simples_nominal: 0.30, simples_parcela: 720000, simples_reducao_hibrido: 0.255,
   piscofins_pct: 0.0365, pis_cofins_real: 0.0925, presuncao_irpj: 0.08, irpj_pct: 0.15,
   irpj_adicional_pct: 0.10, irpj_adicional_teto: 20000, presuncao_csll: 0.12, csll_pct: 0.09,
-  repasse_cbs_ibs: 0.113, encargo_patronal: 0.221409,
+  repasse_cbs_ibs: 0.113, patronal_pct: 0.20, fgts_pct: 0.08, decimo_pct: 0.083333, ferias_pct: 0.111111,
 }
-// Folha-base mensal padrão (semeada no import; a aba "DRE" base vem com Pessoal Direto zerado).
-export const FOLHA_BASE_PADRAO = 49883
+// Salário mensal semeado no import (a aba "DRE" base vem com Pessoal Direto zerado). ~39.142
+// reproduz, com os encargos comuns, a folha-base de 49.883 que estava na planilha.
+export const FOLHA_SALARIO_PADRAO = 39142
 
 // Rótulos para a tela de premissas (grupo + descrição amigável).
 export const PREMISSAS_META: { chave: keyof Premissas; label: string; grupo: string; pct?: boolean }[] = [
@@ -78,7 +82,10 @@ export const PREMISSAS_META: { chave: keyof Premissas; label: string; grupo: str
   { chave: 'presuncao_csll', label: 'CSLL — base presumida', grupo: 'Lucro Presumido', pct: true },
   { chave: 'csll_pct', label: 'CSLL — alíquota', grupo: 'Lucro Presumido', pct: true },
   { chave: 'repasse_cbs_ibs', label: 'CBS/IBS — repasse/crédito s/ MP (reforma)', grupo: 'Reforma', pct: true },
-  { chave: 'encargo_patronal', label: 'Encargo patronal s/ folha (LP e Lucro Real)', grupo: 'Folha', pct: true },
+  { chave: 'patronal_pct', label: 'INSS patronal s/ folha (só LP e Lucro Real)', grupo: 'Folha', pct: true },
+  { chave: 'fgts_pct', label: 'FGTS s/ folha (todos)', grupo: 'Folha', pct: true },
+  { chave: 'decimo_pct', label: '13º s/ folha (todos)', grupo: 'Folha', pct: true },
+  { chave: 'ferias_pct', label: 'Férias + 1/3 s/ folha (todos)', grupo: 'Folha', pct: true },
 ]
 
 /* -------------------------- base operacional -------------------------- */
@@ -168,10 +175,19 @@ export function impostosMes(regime: RegimeId, rec: number, mp: number, p: Premis
   }
 }
 
-// Encargo patronal (CPP/INSS) sobre a folha-base: regimes Simples NÃO pagam por fora
-// (está no DAS); LP e Lucro Real pagam. Multiplica a folha-base digitada.
-const encargoFolha = (regime: RegimeId, p: Premissas) =>
-  regime === 'simples_puro' || regime === 'simples_h_sem' ? 0 : p.encargo_patronal
+// base.folha guarda SALÁRIOS. O custo de folha = salário + encargos comuns (FGTS+13º+férias,
+// todos os regimes) + patronal (INSS, só LP/Lucro Real — no Simples está no DAS).
+const encargosComuns = (p: Premissas) => p.fgts_pct + p.decimo_pct + p.ferias_pct
+const patronalRegime = (regime: RegimeId, p: Premissas) =>
+  regime === 'simples_puro' || regime === 'simples_h_sem' ? 0 : p.patronal_pct
+
+export interface ResumoFolha { salario: number; fgts: number; decimo: number; ferias: number; patronal: number; custoSimples: number; custoLpReal: number }
+/* Decompõe o custo de um salário (anual ou mensal) em encargos, para a tela de Folha. */
+export function resumoFolha(salario: number, p: Premissas): ResumoFolha {
+  const fgts = salario * p.fgts_pct, decimo = salario * p.decimo_pct, ferias = salario * p.ferias_pct, patronal = salario * p.patronal_pct
+  const custoSimples = salario + fgts + decimo + ferias
+  return { salario, fgts, decimo, ferias, patronal, custoSimples, custoLpReal: custoSimples + patronal }
+}
 
 // CBS/IBS "por fora" absorvido como dedução: nos cenários SEM repasse da reforma
 // (a empresa não embute no preço, então come o imposto).
@@ -202,7 +218,7 @@ export function calcularCenario(base: BaseOperacional, p: Premissas, regime: Reg
   const receita = base.receita
   const comissoes = mul(receita, p.comissao_pct)
   const mp = mul(receita, p.mp_pct)
-  const folha = base.folha.map((f) => f * (1 + encargoFolha(regime, p)))
+  const folha = base.folha.map((s) => s * (1 + encargosComuns(p) + patronalRegime(regime, p)))
   const cmv = add(add(mp, folha), base.outrosCustos)
   const cbsAbs = receita.map((r) => cbsAbsorvidoMes(regime, r, p))
 

@@ -6,7 +6,7 @@ import { GUIA_ORCAMENTO } from '../../components/guiasUpload'
 import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
 import { resolvePalette } from '../../lib/chartPalette'
 import {
-  REGIMES, PREMISSAS_META, PREMISSAS_PADRAO, zero12, baseDeLinhas, calcularTodos, calcularCenario, explicarRegime, MESES,
+  REGIMES, PREMISSAS_META, PREMISSAS_PADRAO, zero12, baseDeLinhas, calcularTodos, calcularCenario, explicarRegime, resumoFolha, MESES,
   type Premissas, type Cenario, type RegimeId, type LinhaBanco,
 } from './orcamentoMotor'
 import { parseOrcamentoFile } from './orcamentoImport'
@@ -548,9 +548,16 @@ function Preencher(p: PreencherProps) {
           className={`rounded-md border px-2.5 py-1 text-[11.5px] font-semibold transition ${amb === 'premissas' ? 'border-ink bg-ink text-white' : 'border-line bg-white text-muted hover:bg-paper'}`}>Premissas</button>
       </div>
 
-      {amb === 'premissas'
-        ? <PremissasEditor premissas={p.premissas} onPremissa={p.onPremissa} />
-        : <GradeMensal bloco={amb} contas={p.contas.filter((c) => c.bloco === amb)} onEditar={p.onEditar} onEditarTodos={p.onEditarTodos} onRenomear={p.onRenomear} onRemover={p.onRemover} onAdicionar={p.onAdicionar} />}
+      {amb === 'premissas' ? (
+        <PremissasEditor premissas={p.premissas} onPremissa={p.onPremissa} />
+      ) : amb === 'folha' ? (
+        <>
+          <GradeMensal bloco="folha" rotuloItem="pessoa" contas={p.contas.filter((c) => c.bloco === 'folha')} onEditar={p.onEditar} onEditarTodos={p.onEditarTodos} onRenomear={p.onRenomear} onRemover={p.onRemover} onAdicionar={p.onAdicionar} />
+          <FolhaResumo salarioAnual={p.contas.filter((c) => c.bloco === 'folha').reduce((s, c) => s + c.valores.reduce((a, b) => a + b, 0), 0)} premissas={p.premissas} />
+        </>
+      ) : (
+        <GradeMensal bloco={amb} contas={p.contas.filter((c) => c.bloco === amb)} onEditar={p.onEditar} onEditarTodos={p.onEditarTodos} onRenomear={p.onRenomear} onRemover={p.onRemover} onAdicionar={p.onAdicionar} />
+      )}
 
       {/* Prévia viva do resultado por regime */}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-xl border border-line bg-surface px-4 py-2 text-[11.5px]">
@@ -572,11 +579,12 @@ function Preencher(p: PreencherProps) {
   )
 }
 
-function GradeMensal({ bloco, contas, onEditar, onEditarTodos, onRenomear, onRemover, onAdicionar }: {
-  bloco: string; contas: Conta[]
+function GradeMensal({ bloco, contas, rotuloItem = 'conta', onEditar, onEditarTodos, onRenomear, onRemover, onAdicionar }: {
+  bloco: string; contas: Conta[]; rotuloItem?: string
   onEditar: PreencherProps['onEditar']; onEditarTodos: PreencherProps['onEditarTodos']; onRenomear: PreencherProps['onRenomear']
   onRemover: PreencherProps['onRemover']; onAdicionar: PreencherProps['onAdicionar']
 }) {
+  const colLabel = rotuloItem.charAt(0).toUpperCase() + rotuloItem.slice(1)
   // agrupa preservando a ordem de aparição do grupo
   const grupos: { nome: string | null; linhas: Conta[] }[] = []
   for (const c of contas) {
@@ -600,7 +608,7 @@ function GradeMensal({ bloco, contas, onEditar, onEditarTodos, onRenomear, onRem
       <table className="w-auto border-collapse text-[11.5px]">
         <thead>
           <tr>
-            <th className="sticky left-0 z-10 bg-paper px-3 py-2 text-left text-[10px] font-bold uppercase tracking-wide text-muted">Conta</th>
+            <th className="sticky left-0 z-10 bg-paper px-3 py-2 text-left text-[10px] font-bold uppercase tracking-wide text-muted">{colLabel}</th>
             {MESES.map((m) => <th key={m} className="bg-paper px-2 py-2 text-right text-[10px] font-bold uppercase text-muted">{m}</th>)}
             <th className="bg-[#f1f0ec] px-3 py-2 text-right text-[10px] font-bold uppercase text-ink">Anual</th>
             <th className="bg-paper px-2 py-2" />
@@ -628,7 +636,7 @@ function GradeMensal({ bloco, contas, onEditar, onEditarTodos, onRenomear, onRem
                     </td>
                   </tr>
                 ))}
-                <tr><td className="px-3 py-1"><button onClick={() => onAdicionar(bloco, g.nome)} className="text-[11px] font-semibold text-ink underline decoration-dotted hover:opacity-70">+ adicionar conta{g.nome ? ` em ${g.nome}` : ''}</button></td><td colSpan={13} /></tr>
+                <tr><td className="px-3 py-1"><button onClick={() => onAdicionar(bloco, g.nome)} className="text-[11px] font-semibold text-ink underline decoration-dotted hover:opacity-70">+ adicionar {rotuloItem}{g.nome && rotuloItem === 'conta' ? ` em ${g.nome}` : ''}</button></td><td colSpan={13} /></tr>
               </Fragment>
             )
           })}
@@ -640,6 +648,33 @@ function GradeMensal({ bloco, contas, onEditar, onEditarTodos, onRenomear, onRem
           </tr>
         </tbody>
       </table>
+    </div>
+  )
+}
+
+function FolhaResumo({ salarioAnual, premissas }: { salarioAnual: number; premissas: Premissas }) {
+  const r = resumoFolha(salarioAnual, premissas)
+  const Item = ({ lbl, v, cor }: { lbl: string; v: string; cor?: string }) => (
+    <div className="flex items-center justify-between gap-3 border-b border-line/50 py-1 text-[12px] last:border-0">
+      <span className="text-muted">{lbl}</span><span className="font-semibold tabular-nums" style={{ color: cor ?? '#1b1815' }}>{v}</span>
+    </div>
+  )
+  return (
+    <div className="grid gap-3 lg:grid-cols-2">
+      <div className="rounded-xl border border-line bg-surface p-3.5 shadow-card">
+        <h3 className="mb-1.5 text-[12px] font-bold text-ink">Encargos sobre a folha <span className="font-normal text-muted">(ano)</span></h3>
+        <Item lbl="Salários (base)" v={reais(r.salario)} />
+        <Item lbl={`FGTS (${pctFixo(premissas.fgts_pct)})`} v={reais(r.fgts)} />
+        <Item lbl={`13º (${pctFixo(premissas.decimo_pct)})`} v={reais(r.decimo)} />
+        <Item lbl={`Férias + 1/3 (${pctFixo(premissas.ferias_pct)})`} v={reais(r.ferias)} />
+        <Item lbl={`INSS patronal (${pctFixo(premissas.patronal_pct)}) — só LP/Real`} v={reais(r.patronal)} cor={COR_IMP} />
+      </div>
+      <div className="rounded-xl border border-line bg-surface p-3.5 shadow-card">
+        <h3 className="mb-1.5 text-[12px] font-bold text-ink">Custo total da folha <span className="font-normal text-muted">(ano)</span></h3>
+        <Item lbl="Simples (sem patronal)" v={reais(r.custoSimples)} cor={COR_POS} />
+        <Item lbl="Lucro Presumido / Real (com patronal)" v={reais(r.custoLpReal)} cor={COR_POS} />
+        <p className="mt-2 text-[11px] leading-snug text-muted">Cada regime puxa o custo certo: no <b className="text-ink">Simples</b> o INSS patronal está dentro do DAS (não entra aqui); no <b className="text-ink">Presumido/Real</b> entra o patronal de {pctFixo(premissas.patronal_pct)}. Alíquotas editáveis em <b className="text-ink">Premissas</b>.</p>
+      </div>
     </div>
   )
 }
