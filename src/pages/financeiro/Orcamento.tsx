@@ -37,6 +37,7 @@ const AMBIENTES: { bloco: string; nome: string }[] = [
 /* ------------------------------- utils ------------------------------- */
 function fmt2(v: number): string { return v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }
 function fmt0(v: number): string { return Math.round(v).toLocaleString('pt-BR', { maximumFractionDigits: 0 }) }
+function mil(v: number): string { return Math.abs(v) < 0.5 ? '' : Math.round(v / 1000).toLocaleString('pt-BR') }
 function reais(v: number): string { return `R$ ${fmt2(v)}` }
 function pctFixo(v: number): string { return `${(v * 100).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%` }
 function fmtCompacto(v: number): string {
@@ -359,13 +360,13 @@ function Comparativo({ cenarios, melhor }: { cenarios: Cenario[]; melhor?: Cenar
             <div className="text-[15px] font-bold tabular-nums" style={{ color: COR_IMP }}>{pctFixo(melhor.resumo.cargaTrib)}</div></div>
         </div>
       )}
-      <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-card">
+      <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-card">
         <table className="w-full border-collapse text-[12.5px]">
           <thead>
             <tr>
-              <th className="sticky left-0 z-10 bg-paper px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wide text-muted">Métrica</th>
+              <th className="sticky left-0 top-0 z-30 bg-paper px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wide text-muted">Métrica</th>
               {cenarios.map((c, i) => (
-                <th key={c.regime.id} className="whitespace-nowrap px-4 py-3 text-right text-[11px] font-bold" style={{ background: i === 0 ? '#eef7f0' : '#f1f0ec' }}>
+                <th key={c.regime.id} className="sticky top-0 z-20 whitespace-nowrap px-4 py-3 text-right text-[11px] font-bold" style={{ background: i === 0 ? '#eef7f0' : '#f1f0ec' }}>
                   <span className="inline-flex items-center gap-1.5">{i === 0 && <span style={{ color: COR_POS }}>★</span>}<span style={{ color: corRegime(c.regime.id) }}>●</span> {c.regime.curto}</span>
                 </th>
               ))}
@@ -423,14 +424,15 @@ function CenarioView({ cenarios, regimeSel, setRegimeSel, cenario, premissas }: 
         {exp.nota && <p className="mt-2.5 rounded-lg bg-paper px-3 py-2 text-[11.5px] italic leading-snug text-muted">{exp.nota}</p>}
         <p className="mt-2 text-[10.5px] text-muted">As alíquotas acima vêm das <b className="text-ink">premissas desta versão</b> — ao editá-las (próxima fase), a explicação e os cálculos se atualizam juntos.</p>
       </div>
-      <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-card">
-        <table className="w-auto border-collapse text-[12px]">
+      <div className="rounded-xl border border-line bg-surface shadow-card">
+        <table className="w-full table-fixed border-collapse text-[10px]">
+          <colgroup><col style={{ width: '15%' }} />{MESES.map((m) => <col key={m} />)}<col style={{ width: '7.5%' }} /><col style={{ width: '5.5%' }} /></colgroup>
           <thead>
             <tr>
-              <th className="sticky left-0 z-10 bg-paper px-3 py-2 text-left text-[10.5px] font-bold uppercase tracking-wide text-muted">{cenario.regime.label}</th>
-              {MESES.map((m) => <th key={m} className="whitespace-nowrap bg-paper px-3 py-2 text-right text-[10.5px] font-bold uppercase text-muted">{m}</th>)}
-              <th className="whitespace-nowrap bg-[#f1f0ec] px-3 py-2 text-right text-[10.5px] font-bold uppercase text-ink">Anual</th>
-              <th className="whitespace-nowrap bg-[#f1f0ec] px-3 py-2 text-right text-[10.5px] font-bold uppercase text-muted">% RL</th>
+              <th className="sticky left-0 top-0 z-30 bg-paper px-2 py-2 text-left text-[9.5px] font-bold uppercase tracking-wide text-muted">{cenario.regime.curto}</th>
+              {MESES.map((m) => <th key={m} className="sticky top-0 z-20 bg-paper px-1 py-2 text-right text-[9.5px] font-bold uppercase text-muted">{m}</th>)}
+              <th className="sticky top-0 z-20 bg-[#f1f0ec] px-1.5 py-2 text-right text-[9.5px] font-bold uppercase text-ink">Anual</th>
+              <th className="sticky top-0 z-20 bg-[#f1f0ec] px-1.5 py-2 text-right text-[9.5px] font-bold uppercase text-muted">% RL</th>
             </tr>
           </thead>
           <tbody>
@@ -441,17 +443,17 @@ function CenarioView({ cenarios, regimeSel, setRegimeSel, cenario, premissas }: 
               if (l.chave === 'outros_custos' && Math.abs(l.anual) < 0.005) return null
               return (
                 <tr key={l.chave} className="border-b border-line/50" style={{ background: bg }}>
-                  <td className="sticky left-0 z-10 whitespace-nowrap px-3 py-1.5 text-left" style={{ background: bg ?? '#fff', paddingLeft: l.nivel === 1 ? 22 : 12, fontWeight: forte ? 700 : 400, color: forte ? '#1b1815' : '#4a443d' }}>{l.label}</td>
-                  {l.valores.map((v, i) => <td key={i} className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums" style={{ color: v < 0 ? COR_NEG : '#6b655d' }}>{fmt0(v)}</td>)}
-                  <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums" style={{ fontWeight: 700, color: l.tipo === 'resultado' ? (l.anual >= 0 ? COR_POS : COR_NEG) : '#1b1815' }}>{fmt0(l.anual)}</td>
-                  <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums text-muted">{l.pctRL != null ? pctFixo(l.pctRL) : ''}</td>
+                  <td className="sticky left-0 z-10 overflow-hidden text-ellipsis whitespace-nowrap px-2 py-1.5 text-left" title={l.label} style={{ background: bg ?? '#fff', paddingLeft: l.nivel === 1 ? 16 : 8, fontWeight: forte ? 700 : 400, color: forte ? '#1b1815' : '#4a443d' }}>{l.label}</td>
+                  {l.valores.map((v, i) => <td key={i} className="overflow-hidden px-1 py-1.5 text-right tabular-nums" style={{ color: v < 0 ? COR_NEG : '#6b655d' }}>{mil(v)}</td>)}
+                  <td className="overflow-hidden px-1.5 py-1.5 text-right tabular-nums" style={{ fontWeight: 700, color: l.tipo === 'resultado' ? (l.anual >= 0 ? COR_POS : COR_NEG) : '#1b1815' }}>{mil(l.anual)}</td>
+                  <td className="overflow-hidden px-1.5 py-1.5 text-right tabular-nums text-muted">{l.pctRL != null ? pctFixo(l.pctRL) : ''}</td>
                 </tr>
               )
             })}
           </tbody>
         </table>
       </div>
-      <p className="text-[11px] text-muted">Valores mensais em R$ (sem centavos para leitura); a coluna <b className="text-ink">Anual</b> é a soma do ano e <b className="text-ink">% RL</b> é sobre a Receita Líquida.</p>
+      <p className="text-[11px] text-muted">Valores em <b className="text-ink">R$ mil</b> (÷1.000, para caber na tela). <b className="text-ink">Anual</b> = soma do ano; <b className="text-ink">% RL</b> = sobre a Receita Líquida. Cabeçalho fixo ao rolar.</p>
     </div>
   )
 }
@@ -518,7 +520,7 @@ function CelulaNum({ valor, onCommit }: { valor: number; onCommit: (v: number) =
       onChange={(e) => setRaw(e.target.value)}
       onBlur={() => { if (raw !== null) { onCommit(parseCell(raw)); setRaw(null) } }}
       onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
-      className="w-20 rounded border border-transparent bg-transparent px-1 py-0.5 text-right text-[11.5px] tabular-nums outline-none hover:border-line focus:border-ink/40 focus:bg-white"
+      className="w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-right text-[10px] tabular-nums outline-none hover:border-line focus:border-ink/40 focus:bg-white"
     />
   )
 }
@@ -614,28 +616,29 @@ function FolhaGrade({ contas, onEditar, onEditarTodos, onRenomear, onRemover, on
     </tr>
   )
   return (
-    <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-card">
-      <table className="w-auto border-collapse text-[11.5px]">
+    <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-card">
+      <table className="w-full table-fixed border-collapse text-[10px]">
+        <colgroup><col style={{ width: '19%' }} />{MESES.map((m) => <col key={m} />)}<col style={{ width: '7.5%' }} /><col style={{ width: '5%' }} /></colgroup>
         <thead>
           <tr>
-            <th className="sticky left-0 z-10 bg-paper px-3 py-2 text-left text-[10px] font-bold uppercase tracking-wide text-muted">Pessoa / destino</th>
-            {MESES.map((m) => <th key={m} className="bg-paper px-2 py-2 text-right text-[10px] font-bold uppercase text-muted">{m}</th>)}
-            <th className="bg-[#f1f0ec] px-3 py-2 text-right text-[10px] font-bold uppercase text-ink">Anual</th>
-            <th className="bg-paper px-2 py-2" />
+            <th className="sticky left-0 top-0 z-30 bg-paper px-2 py-2 text-left text-[9.5px] font-bold uppercase tracking-wide text-muted">Pessoa / destino</th>
+            {MESES.map((m) => <th key={m} className="sticky top-0 z-20 bg-paper px-1 py-2 text-right text-[9.5px] font-bold uppercase text-muted">{m}</th>)}
+            <th className="sticky top-0 z-20 bg-[#f1f0ec] px-1.5 py-2 text-right text-[9.5px] font-bold uppercase text-ink">Anual</th>
+            <th className="sticky top-0 z-20 bg-paper px-1 py-2" />
           </tr>
         </thead>
         <tbody>
           {contas.map((c) => (
             <tr key={c.linha_chave} className="border-b border-line/50 hover:bg-paper/40">
-              <td className="sticky left-0 z-10 bg-surface px-3 py-1 text-left">
-                <input value={c.label} onChange={(e) => onRenomear(c.linha_chave, e.target.value)} placeholder="Nome da pessoa" className="block w-56 rounded border border-transparent bg-transparent px-1 py-0.5 text-[11.5px] font-medium text-ink outline-none hover:border-line focus:border-ink/40 focus:bg-white" />
-                <select value={c.grupo === 'despesa' ? 'despesa' : 'custo'} onChange={(e) => onDestino(c.linha_chave, e.target.value)} className="mt-0.5 w-56 rounded border border-line bg-white px-1 py-0.5 text-[10.5px] font-semibold text-muted outline-none focus:border-ink/40">
-                  <option value="custo">→ Custo (Pessoal Direto / fábrica)</option>
-                  <option value="despesa">→ Despesas SG&amp;A (Despesas com Pessoal)</option>
+              <td className="sticky left-0 z-10 bg-surface px-2 py-1 text-left">
+                <input value={c.label} onChange={(e) => onRenomear(c.linha_chave, e.target.value)} placeholder="Nome da pessoa" className="block w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-[10.5px] font-medium text-ink outline-none hover:border-line focus:border-ink/40 focus:bg-white" />
+                <select value={c.grupo === 'despesa' ? 'despesa' : 'custo'} onChange={(e) => onDestino(c.linha_chave, e.target.value)} className="mt-0.5 w-full rounded border border-line bg-white px-1 py-0.5 text-[9.5px] font-semibold text-muted outline-none focus:border-ink/40">
+                  <option value="custo">→ Custo (fábrica)</option>
+                  <option value="despesa">→ Despesas SG&amp;A</option>
                 </select>
               </td>
-              {c.valores.map((v, i) => <td key={i} className="px-1 py-0.5 text-right"><CelulaNum valor={v} onCommit={(nv) => onEditar(c.linha_chave, i, nv)} /></td>)}
-              <td className="px-3 py-1 text-right font-semibold tabular-nums text-ink">{fmt0(c.valores.reduce((s, x) => s + x, 0))}</td>
+              {c.valores.map((v, i) => <td key={i} className="px-0.5 py-0.5 text-right"><CelulaNum valor={v} onCommit={(nv) => onEditar(c.linha_chave, i, nv)} /></td>)}
+              <td className="overflow-hidden px-1.5 py-1 text-right font-semibold tabular-nums text-ink">{fmt0(c.valores.reduce((s, x) => s + x, 0))}</td>
               <td className="whitespace-nowrap px-2 py-1 text-right">
                 <button onClick={() => replicar(c)} title="Repetir o salário de Janeiro nos 12 meses" className="px-1 text-muted hover:text-ink">↔</button>
                 <button onClick={() => reajustar(c)} title="Reajuste % a partir de um mês" className="px-1 text-muted hover:text-ink">%</button>
@@ -678,14 +681,15 @@ function GradeMensal({ bloco, contas, rotuloItem = 'conta', onEditar, onEditarTo
   }
 
   return (
-    <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-card">
-      <table className="w-auto border-collapse text-[11.5px]">
+    <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-card">
+      <table className="w-full table-fixed border-collapse text-[10px]">
+        <colgroup><col style={{ width: '17%' }} />{MESES.map((m) => <col key={m} />)}<col style={{ width: '7.5%' }} /><col style={{ width: '4%' }} /></colgroup>
         <thead>
           <tr>
-            <th className="sticky left-0 z-10 bg-paper px-3 py-2 text-left text-[10px] font-bold uppercase tracking-wide text-muted">{colLabel}</th>
-            {MESES.map((m) => <th key={m} className="bg-paper px-2 py-2 text-right text-[10px] font-bold uppercase text-muted">{m}</th>)}
-            <th className="bg-[#f1f0ec] px-3 py-2 text-right text-[10px] font-bold uppercase text-ink">Anual</th>
-            <th className="bg-paper px-2 py-2" />
+            <th className="sticky left-0 top-0 z-30 bg-paper px-2 py-2 text-left text-[9.5px] font-bold uppercase tracking-wide text-muted">{colLabel}</th>
+            {MESES.map((m) => <th key={m} className="sticky top-0 z-20 bg-paper px-1 py-2 text-right text-[9.5px] font-bold uppercase text-muted">{m}</th>)}
+            <th className="sticky top-0 z-20 bg-[#f1f0ec] px-1.5 py-2 text-right text-[9.5px] font-bold uppercase text-ink">Anual</th>
+            <th className="sticky top-0 z-20 bg-paper px-1 py-2" />
           </tr>
         </thead>
         <tbody>
@@ -701,11 +705,11 @@ function GradeMensal({ bloco, contas, rotuloItem = 'conta', onEditar, onEditarTo
                 )}
                 {g.linhas.map((c) => (
                   <tr key={c.linha_chave} className="border-b border-line/50 hover:bg-paper/40">
-                    <td className="sticky left-0 z-10 bg-surface px-3 py-1 text-left">
-                      <input value={c.label} onChange={(e) => onRenomear(c.linha_chave, e.target.value)} className="w-52 rounded border border-transparent bg-transparent px-1 py-0.5 text-[11.5px] text-ink outline-none hover:border-line focus:border-ink/40 focus:bg-white" />
+                    <td className="sticky left-0 z-10 bg-surface px-2 py-1 text-left">
+                      <input value={c.label} onChange={(e) => onRenomear(c.linha_chave, e.target.value)} className="w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-[10px] text-ink outline-none hover:border-line focus:border-ink/40 focus:bg-white" />
                     </td>
-                    {c.valores.map((v, i) => <td key={i} className="px-1 py-0.5 text-right"><CelulaNum valor={v} onCommit={(nv) => onEditar(c.linha_chave, i, nv)} /></td>)}
-                    <td className="px-3 py-1 text-right font-semibold tabular-nums text-ink">{fmt0(c.valores.reduce((s, x) => s + x, 0))}</td>
+                    {c.valores.map((v, i) => <td key={i} className="px-0.5 py-0.5 text-right"><CelulaNum valor={v} onCommit={(nv) => onEditar(c.linha_chave, i, nv)} /></td>)}
+                    <td className="overflow-hidden px-1.5 py-1 text-right font-semibold tabular-nums text-ink">{fmt0(c.valores.reduce((s, x) => s + x, 0))}</td>
                     <td className="whitespace-nowrap px-2 py-1 text-right">
                       <button onClick={() => replicar(c)} title="Repetir o valor de Janeiro nos 12 meses" className="px-1 text-muted hover:text-ink">↔</button>
                       <button onClick={() => reajustar(c)} title="Reajuste % a partir de um mês" className="px-1 text-muted hover:text-ink">%</button>
