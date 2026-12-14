@@ -564,10 +564,7 @@ function Preencher(p: PreencherProps) {
       {amb === 'premissas' ? (
         <PremissasEditor premissas={p.premissas} onPremissa={p.onPremissa} />
       ) : amb === 'folha' ? (
-        <>
-          <FolhaGrade contas={p.contas.filter((c) => c.bloco === 'folha')} onEditar={p.onEditar} onEditarTodos={p.onEditarTodos} onRenomear={p.onRenomear} onRemover={p.onRemover} onAdicionar={p.onAdicionar} onDestino={p.onDestino} />
-          <FolhaResumo salarioAnual={p.contas.filter((c) => c.bloco === 'folha').reduce((s, c) => s + c.valores.reduce((a, b) => a + b, 0), 0)} premissas={p.premissas} />
-        </>
+        <FolhaAmbiente contas={p.contas} premissas={p.premissas} onEditar={p.onEditar} onEditarTodos={p.onEditarTodos} onRenomear={p.onRenomear} onRemover={p.onRemover} onAdicionar={p.onAdicionar} onDestino={p.onDestino} />
       ) : (
         <GradeMensal bloco={amb} contas={p.contas.filter((c) => c.bloco === amb)} onEditar={p.onEditar} onEditarTodos={p.onEditarTodos} onRenomear={p.onRenomear} onRemover={p.onRemover} onAdicionar={p.onAdicionar} />
       )}
@@ -592,12 +589,34 @@ function Preencher(p: PreencherProps) {
   )
 }
 
-/* Folha: uma pessoa por linha, com NOME + DESTINO (Custo/SG&A) + salário mês a mês. */
-function FolhaGrade({ contas, onEditar, onEditarTodos, onRenomear, onRemover, onAdicionar, onDestino }: {
-  contas: Conta[]
+/* Ambiente Folha: Salários (com encargos) + Benefícios (sem encargos) + resumo. */
+function FolhaAmbiente({ contas, premissas, onEditar, onEditarTodos, onRenomear, onRemover, onAdicionar, onDestino }: {
+  contas: Conta[]; premissas: Premissas
   onEditar: PreencherProps['onEditar']; onEditarTodos: PreencherProps['onEditarTodos']; onRenomear: PreencherProps['onRenomear']
   onRemover: PreencherProps['onRemover']; onAdicionar: PreencherProps['onAdicionar']; onDestino: PreencherProps['onDestino']
 }) {
+  const folha = contas.filter((c) => c.bloco === 'folha')
+  const benef = contas.filter((c) => c.bloco === 'beneficio')
+  const anual = (cs: Conta[]) => cs.reduce((s, c) => s + c.valores.reduce((a, b) => a + b, 0), 0)
+  const handlers = { onEditar, onEditarTodos, onRenomear, onRemover, onAdicionar, onDestino }
+  return (
+    <div className="flex flex-col gap-2">
+      <h4 className="text-[11px] font-bold uppercase tracking-wide text-muted">Salários <span className="font-normal normal-case">(cargo/pessoa — salário bruto; os encargos são calculados)</span></h4>
+      <FolhaGrade contas={folha} bloco="folha" rotuloItem="pessoa" placeholder="Nome / cargo (ex.: Masseiro)" {...handlers} />
+      <h4 className="mt-2 text-[11px] font-bold uppercase tracking-wide text-muted">Benefícios <span className="font-normal normal-case">(VT, VR, cesta básica… valor direto, sem encargos)</span></h4>
+      <FolhaGrade contas={benef} bloco="beneficio" rotuloItem="benefício" placeholder="Ex.: Vale-transporte" {...handlers} />
+      <div className="mt-1"><FolhaResumo salarioAnual={anual(folha)} beneficioAnual={anual(benef)} premissas={premissas} /></div>
+    </div>
+  )
+}
+
+/* Folha: um item por linha (pessoa/benefício), com NOME + DESTINO (Custo/SG&A) + valor mês a mês. */
+function FolhaGrade({ contas, bloco = 'folha', rotuloItem = 'pessoa', placeholder = 'Nome da pessoa', onEditar, onEditarTodos, onRenomear, onRemover, onAdicionar, onDestino }: {
+  contas: Conta[]; bloco?: string; rotuloItem?: string; placeholder?: string
+  onEditar: PreencherProps['onEditar']; onEditarTodos: PreencherProps['onEditarTodos']; onRenomear: PreencherProps['onRenomear']
+  onRemover: PreencherProps['onRemover']; onAdicionar: PreencherProps['onAdicionar']; onDestino: PreencherProps['onDestino']
+}) {
+  const colLabel = rotuloItem.charAt(0).toUpperCase() + rotuloItem.slice(1)
   const totCusto = zero12(), totDesp = zero12()
   for (const c of contas) c.valores.forEach((v, i) => { (c.grupo === 'despesa' ? totDesp : totCusto)[i] += v })
   const replicar = (c: Conta) => onEditarTodos(c.linha_chave, Array(12).fill(c.valores[0] || 0))
@@ -621,7 +640,7 @@ function FolhaGrade({ contas, onEditar, onEditarTodos, onRenomear, onRemover, on
         <colgroup><col style={{ width: '19%' }} />{MESES.map((m) => <col key={m} />)}<col style={{ width: '7.5%' }} /><col style={{ width: '5%' }} /></colgroup>
         <thead>
           <tr>
-            <th className="sticky left-0 top-0 z-30 bg-paper px-2 py-2 text-left text-[9.5px] font-bold uppercase tracking-wide text-muted">Pessoa / destino</th>
+            <th className="sticky left-0 top-0 z-30 bg-paper px-2 py-2 text-left text-[9.5px] font-bold uppercase tracking-wide text-muted">{colLabel} / destino</th>
             {MESES.map((m) => <th key={m} className="sticky top-0 z-20 bg-paper px-1 py-2 text-right text-[9.5px] font-bold uppercase text-muted">{m}</th>)}
             <th className="sticky top-0 z-20 bg-[#f1f0ec] px-1.5 py-2 text-right text-[9.5px] font-bold uppercase text-ink">Anual</th>
             <th className="sticky top-0 z-20 bg-paper px-1 py-2" />
@@ -631,7 +650,7 @@ function FolhaGrade({ contas, onEditar, onEditarTodos, onRenomear, onRemover, on
           {contas.map((c) => (
             <tr key={c.linha_chave} className="border-b border-line/50 hover:bg-paper/40">
               <td className="sticky left-0 z-10 bg-surface px-2 py-1 text-left">
-                <input value={c.label} onChange={(e) => onRenomear(c.linha_chave, e.target.value)} placeholder="Nome da pessoa" className="block w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-[10.5px] font-medium text-ink outline-none hover:border-line focus:border-ink/40 focus:bg-white" />
+                <input value={c.label} onChange={(e) => onRenomear(c.linha_chave, e.target.value)} placeholder={placeholder} className="block w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-[10.5px] font-medium text-ink outline-none hover:border-line focus:border-ink/40 focus:bg-white" />
                 <select value={c.grupo === 'despesa' ? 'despesa' : 'custo'} onChange={(e) => onDestino(c.linha_chave, e.target.value)} className="mt-0.5 w-full rounded border border-line bg-white px-1 py-0.5 text-[9.5px] font-semibold text-muted outline-none focus:border-ink/40">
                   <option value="custo">→ Custo (fábrica)</option>
                   <option value="despesa">→ Despesas SG&amp;A</option>
@@ -646,9 +665,9 @@ function FolhaGrade({ contas, onEditar, onEditarTodos, onRenomear, onRemover, on
               </td>
             </tr>
           ))}
-          <tr><td className="sticky left-0 z-10 bg-surface px-3 py-1.5"><button onClick={() => onAdicionar('folha', 'custo')} className="text-[11.5px] font-semibold text-ink underline decoration-dotted hover:opacity-70">+ adicionar pessoa</button></td><td colSpan={13} /></tr>
-          <TotRow lbl="Total salários → Custo (fábrica)" vals={totCusto} cor={COR_POS} />
-          <TotRow lbl="Total salários → Despesas SG&A" vals={totDesp} cor={COR_IMP} />
+          <tr><td className="sticky left-0 z-10 bg-surface px-3 py-1.5"><button onClick={() => onAdicionar(bloco, 'custo')} className="text-[11.5px] font-semibold text-ink underline decoration-dotted hover:opacity-70">+ adicionar {rotuloItem}</button></td><td colSpan={13} /></tr>
+          <TotRow lbl="Total → Custo (fábrica)" vals={totCusto} cor={COR_POS} />
+          <TotRow lbl="Total → Despesas SG&A" vals={totDesp} cor={COR_IMP} />
         </tbody>
       </table>
     </div>
@@ -736,28 +755,35 @@ function GradeMensal({ bloco, contas, rotuloItem = 'conta', onEditar, onEditarTo
   )
 }
 
-function FolhaResumo({ salarioAnual, premissas }: { salarioAnual: number; premissas: Premissas }) {
-  const r = resumoFolha(salarioAnual, premissas)
-  const Item = ({ lbl, v, cor }: { lbl: string; v: string; cor?: string }) => (
+function FolhaResumo({ salarioAnual, beneficioAnual, premissas: p }: { salarioAnual: number; beneficioAnual: number; premissas: Premissas }) {
+  const r = resumoFolha(salarioAnual, beneficioAnual, p)
+  const fatorLP = (1 + p.decimo_pct + p.ferias_pct) * (1 + p.fgts_pct + p.patronal_pct + p.rat_pct * p.fap + p.terceiros_pct)
+  const fatorSimples = (1 + p.decimo_pct + p.ferias_pct) * (1 + p.fgts_pct)
+  const Item = ({ lbl, v, cor, bold }: { lbl: string; v: string; cor?: string; bold?: boolean }) => (
     <div className="flex items-center justify-between gap-3 border-b border-line/50 py-1 text-[12px] last:border-0">
-      <span className="text-muted">{lbl}</span><span className="font-semibold tabular-nums" style={{ color: cor ?? '#1b1815' }}>{v}</span>
+      <span style={{ color: bold ? '#1b1815' : '#8a8078', fontWeight: bold ? 700 : 400 }}>{lbl}</span>
+      <span className="tabular-nums" style={{ color: cor ?? '#1b1815', fontWeight: bold ? 700 : 600 }}>{v}</span>
     </div>
   )
   return (
     <div className="grid gap-3 lg:grid-cols-2">
       <div className="rounded-xl border border-line bg-surface p-3.5 shadow-card">
-        <h3 className="mb-1.5 text-[12px] font-bold text-ink">Encargos sobre a folha <span className="font-normal text-muted">(ano)</span></h3>
-        <Item lbl="Salários (base)" v={reais(r.salario)} />
-        <Item lbl={`FGTS (${pctFixo(premissas.fgts_pct)})`} v={reais(r.fgts)} />
-        <Item lbl={`13º (${pctFixo(premissas.decimo_pct)})`} v={reais(r.decimo)} />
-        <Item lbl={`Férias + 1/3 (${pctFixo(premissas.ferias_pct)})`} v={reais(r.ferias)} />
-        <Item lbl={`INSS patronal (${pctFixo(premissas.patronal_pct)}) — só LP/Real`} v={reais(r.patronal)} cor={COR_IMP} />
+        <h3 className="mb-1.5 text-[12px] font-bold text-ink">Composição do custo <span className="font-normal text-muted">(ano)</span></h3>
+        <Item lbl="Salários (folha bruta)" v={reais(r.salario)} />
+        <Item lbl={`13º — provisão (${pctFixo(p.decimo_pct)})`} v={reais(r.decimo)} />
+        <Item lbl={`Férias + 1/3 — provisão (${pctFixo(p.ferias_pct)})`} v={reais(r.ferias)} />
+        <Item lbl="= Base com provisões" v={reais(r.baseProv)} bold />
+        <Item lbl={`FGTS (${pctFixo(p.fgts_pct)}) — todos`} v={reais(r.fgts)} />
+        <Item lbl={`INSS patronal (${pctFixo(p.patronal_pct)}) — só LP/Real`} v={reais(r.inss)} cor={COR_IMP} />
+        <Item lbl={`RAT×FAP (${pctFixo(p.rat_pct * p.fap)}) — só LP/Real`} v={reais(r.rat)} cor={COR_IMP} />
+        <Item lbl={`Terceiros (${pctFixo(p.terceiros_pct)}) — só LP/Real`} v={reais(r.terceiros)} cor={COR_IMP} />
+        <Item lbl="Benefícios (VT/VR/cesta) — sem encargos" v={reais(r.beneficio)} />
       </div>
       <div className="rounded-xl border border-line bg-surface p-3.5 shadow-card">
         <h3 className="mb-1.5 text-[12px] font-bold text-ink">Custo total da folha <span className="font-normal text-muted">(ano)</span></h3>
-        <Item lbl="Simples (sem patronal)" v={reais(r.custoSimples)} cor={COR_POS} />
-        <Item lbl="Lucro Presumido / Real (com patronal)" v={reais(r.custoLpReal)} cor={COR_POS} />
-        <p className="mt-2 text-[11px] leading-snug text-muted">Cada regime puxa o custo certo: no <b className="text-ink">Simples</b> o INSS patronal está dentro do DAS (não entra aqui); no <b className="text-ink">Presumido/Real</b> entra o patronal de {pctFixo(premissas.patronal_pct)}. Alíquotas editáveis em <b className="text-ink">Premissas</b>.</p>
+        <Item lbl="Simples (só FGTS + benefícios)" v={reais(r.custoSimples)} cor={COR_POS} bold />
+        <Item lbl="Lucro Presumido / Real (todos os encargos)" v={reais(r.custoLpReal)} cor={COR_POS} bold />
+        <p className="mt-2 text-[11px] leading-snug text-muted">Fator de custo sobre o salário: <b className="text-ink">{fatorLP.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}×</b> no LP/Real e <b className="text-ink">{fatorSimples.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}×</b> no Simples (encargos compõem sobre a base com provisões). No <b className="text-ink">Simples</b> o INSS patronal está no DAS. Alíquotas em <b className="text-ink">Premissas</b>.</p>
       </div>
     </div>
   )

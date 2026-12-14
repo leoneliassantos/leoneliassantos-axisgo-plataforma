@@ -46,12 +46,16 @@ export interface Premissas {
   presuncao_csll: number      // 0.12  — base presumida CSLL
   csll_pct: number            // 0.09
   repasse_cbs_ibs: number     // 0.113 — crédito/repasse CBS-IBS sobre a MP (reforma)
-  // Encargos sobre a FOLHA (% do salário). FGTS/13º/férias incidem em TODOS os regimes;
-  // o patronal (INSS/CPP) só no LP e no Lucro Real (no Simples está dentro do DAS).
-  patronal_pct: number        // 0.20   — INSS patronal (só LP / Lucro Real)
-  fgts_pct: number            // 0.08
+  // FOLHA. Provisões (13º, férias) formam a "base com provisões" = salário × (1 + 13º + férias).
+  // Os encargos incidem sobre ESSA base (compõem). FGTS em todos; INSS/RAT/Terceiros só LP/Real
+  // (no Simples o CPP está no DAS). Fator = (1+13º+férias) × (1 + encargos do regime).
   decimo_pct: number          // 0.0833 — 13º (1/12)
   ferias_pct: number          // 0.1111 — férias + 1/3
+  fgts_pct: number            // 0.08   — FGTS (todos os regimes)
+  patronal_pct: number        // 0.20   — INSS patronal/CPP (só LP / Lucro Real)
+  rat_pct: number             // 0.03   — RAT (só LP / Lucro Real)
+  fap: number                 // 1.0    — multiplicador FAP sobre o RAT
+  terceiros_pct: number       // 0.058  — Terceiros/Sistema S (só LP / Lucro Real)
 }
 
 export const PREMISSAS_PADRAO: Premissas = {
@@ -59,7 +63,8 @@ export const PREMISSAS_PADRAO: Premissas = {
   simples_nominal: 0.30, simples_parcela: 720000, simples_reducao_hibrido: 0.255,
   piscofins_pct: 0.0365, pis_cofins_real: 0.0925, presuncao_irpj: 0.08, irpj_pct: 0.15,
   irpj_adicional_pct: 0.10, irpj_adicional_teto: 20000, presuncao_csll: 0.12, csll_pct: 0.09,
-  repasse_cbs_ibs: 0.113, patronal_pct: 0.20, fgts_pct: 0.08, decimo_pct: 0.083333, ferias_pct: 0.111111,
+  repasse_cbs_ibs: 0.113,
+  decimo_pct: 0.083333, ferias_pct: 0.111111, fgts_pct: 0.08, patronal_pct: 0.20, rat_pct: 0.03, fap: 1.0, terceiros_pct: 0.058,
 }
 // Salário mensal semeado no import (a aba "DRE" base vem com Pessoal Direto zerado). ~39.142
 // reproduz, com os encargos comuns, a folha-base de 49.883 que estava na planilha.
@@ -82,10 +87,13 @@ export const PREMISSAS_META: { chave: keyof Premissas; label: string; grupo: str
   { chave: 'presuncao_csll', label: 'CSLL — base presumida', grupo: 'Lucro Presumido', pct: true },
   { chave: 'csll_pct', label: 'CSLL — alíquota', grupo: 'Lucro Presumido', pct: true },
   { chave: 'repasse_cbs_ibs', label: 'CBS/IBS — repasse/crédito s/ MP (reforma)', grupo: 'Reforma', pct: true },
-  { chave: 'patronal_pct', label: 'INSS patronal s/ folha (só LP e Lucro Real)', grupo: 'Folha', pct: true },
-  { chave: 'fgts_pct', label: 'FGTS s/ folha (todos)', grupo: 'Folha', pct: true },
-  { chave: 'decimo_pct', label: '13º s/ folha (todos)', grupo: 'Folha', pct: true },
-  { chave: 'ferias_pct', label: 'Férias + 1/3 s/ folha (todos)', grupo: 'Folha', pct: true },
+  { chave: 'decimo_pct', label: '13º — provisão (1/12)', grupo: 'Folha', pct: true },
+  { chave: 'ferias_pct', label: 'Férias + 1/3 — provisão (1/9)', grupo: 'Folha', pct: true },
+  { chave: 'fgts_pct', label: 'FGTS (todos os regimes)', grupo: 'Folha', pct: true },
+  { chave: 'patronal_pct', label: 'INSS patronal/CPP (só LP e Lucro Real)', grupo: 'Folha', pct: true },
+  { chave: 'rat_pct', label: 'RAT (só LP e Lucro Real)', grupo: 'Folha', pct: true },
+  { chave: 'fap', label: 'FAP — multiplicador do RAT', grupo: 'Folha' },
+  { chave: 'terceiros_pct', label: 'Terceiros/Sistema S (só LP e Lucro Real)', grupo: 'Folha', pct: true },
 ]
 
 /* -------------------------- base operacional -------------------------- */
@@ -97,6 +105,8 @@ export interface BaseOperacional {
   devolucoes: Vetor12       // Devoluções de vendas
   folhaCusto: Vetor12       // Folha-base roteada p/ CUSTOS (Pessoal Direto / fábrica) — salários, sem encargo
   folhaDespesa: Vetor12     // Folha-base roteada p/ SG&A (Despesas com Pessoal) — salários, sem encargo
+  beneficioCusto: Vetor12   // Benefícios (VT/VR/cesta…) roteados p/ CUSTOS — valor direto, SEM encargo
+  beneficioDespesa: Vetor12 // Benefícios roteados p/ SG&A — valor direto, SEM encargo
   outrosCustos: Vetor12     // Custos diretos além de MP e folha (frete, gás, PJ…)
   despesasGA: Vetor12       // Despesas Gerais e Administrativas (contas; a folha-SG&A é somada à parte)
   financeiro: Vetor12       // Resultado Financeiro (empréstimos etc.)
@@ -115,7 +125,8 @@ export interface LinhaBanco { bloco?: string | null; grupo?: string | null; linh
 /* Agrega o DETALHE (ou os agregados antigos) na BaseOperacional que o motor consome. */
 export function baseDeLinhas(linhas: LinhaBanco[]): BaseOperacional {
   const acc: Record<string, Vetor12> = {
-    receita: zero12(), devolucoes: zero12(), folhaCusto: zero12(), folhaDespesa: zero12(), custo: zero12(),
+    receita: zero12(), devolucoes: zero12(), folhaCusto: zero12(), folhaDespesa: zero12(),
+    beneficioCusto: zero12(), beneficioDespesa: zero12(), custo: zero12(),
     despesa: zero12(), financeiro: zero12(), capex: zero12(),
   }
   for (const l of linhas) {
@@ -124,10 +135,12 @@ export function baseDeLinhas(linhas: LinhaBanco[]): BaseOperacional {
     const v = Number(l.valor) || 0
     const b = (l.bloco || '').toString()
     const ch = (l.linha_chave || '').toString()
+    const paraDespesa = (l.grupo || '').toString() === 'despesa'
     // formato novo (detalhe por bloco)
     if (b === 'receita') acc.receita[m] += v
     else if (b === 'deducao') acc.devolucoes[m] += v
-    else if (b === 'folha') { if ((l.grupo || '').toString() === 'despesa') acc.folhaDespesa[m] += v; else acc.folhaCusto[m] += v }
+    else if (b === 'folha') { if (paraDespesa) acc.folhaDespesa[m] += v; else acc.folhaCusto[m] += v }
+    else if (b === 'beneficio') { if (paraDespesa) acc.beneficioDespesa[m] += v; else acc.beneficioCusto[m] += v }
     else if (b === 'custo') acc.custo[m] += v
     else if (b === 'despesa') acc.despesa[m] += v
     else if (b === 'financeiro') acc.financeiro[m] += v
@@ -142,6 +155,7 @@ export function baseDeLinhas(linhas: LinhaBanco[]): BaseOperacional {
   }
   return {
     receita: acc.receita, devolucoes: acc.devolucoes, folhaCusto: acc.folhaCusto, folhaDespesa: acc.folhaDespesa,
+    beneficioCusto: acc.beneficioCusto, beneficioDespesa: acc.beneficioDespesa,
     outrosCustos: acc.custo, despesasGA: acc.despesa, financeiro: acc.financeiro, capex: acc.capex,
   }
 }
@@ -179,18 +193,29 @@ export function impostosMes(regime: RegimeId, rec: number, mp: number, p: Premis
   }
 }
 
-// base.folha guarda SALÁRIOS. O custo de folha = salário + encargos comuns (FGTS+13º+férias,
-// todos os regimes) + patronal (INSS, só LP/Lucro Real — no Simples está no DAS).
-const encargosComuns = (p: Premissas) => p.fgts_pct + p.decimo_pct + p.ferias_pct
-const patronalRegime = (regime: RegimeId, p: Premissas) =>
-  regime === 'simples_puro' || regime === 'simples_h_sem' ? 0 : p.patronal_pct
+// base.folha guarda SALÁRIOS. O custo de folha = salário × fator do regime, onde o fator
+// compõe as provisões (13º+férias) e os encargos SOBRE a base com provisões:
+//   fator = (1 + 13º + férias) × (1 + encargos do regime)
+//   encargos LP/Real = FGTS + INSS patronal + RAT×FAP + Terceiros ; Simples = só FGTS (CPP no DAS).
+const regimeSimples = (regime: RegimeId) => regime === 'simples_puro' || regime === 'simples_h_sem'
+const encargosRegime = (regime: RegimeId, p: Premissas) =>
+  regimeSimples(regime) ? p.fgts_pct : p.fgts_pct + p.patronal_pct + p.rat_pct * p.fap + p.terceiros_pct
+const fatorFolha = (regime: RegimeId, p: Premissas) => (1 + p.decimo_pct + p.ferias_pct) * (1 + encargosRegime(regime, p))
 
-export interface ResumoFolha { salario: number; fgts: number; decimo: number; ferias: number; patronal: number; custoSimples: number; custoLpReal: number }
-/* Decompõe o custo de um salário (anual ou mensal) em encargos, para a tela de Folha. */
-export function resumoFolha(salario: number, p: Premissas): ResumoFolha {
-  const fgts = salario * p.fgts_pct, decimo = salario * p.decimo_pct, ferias = salario * p.ferias_pct, patronal = salario * p.patronal_pct
-  const custoSimples = salario + fgts + decimo + ferias
-  return { salario, fgts, decimo, ferias, patronal, custoSimples, custoLpReal: custoSimples + patronal }
+export interface ResumoFolha {
+  salario: number; decimo: number; ferias: number; baseProv: number
+  fgts: number; inss: number; rat: number; terceiros: number
+  beneficio: number; custoSimples: number; custoLpReal: number
+}
+/* Decompõe o custo da folha (provisões + encargos s/ base + benefícios) para a tela.
+ * Modelo da planilha "Custo Folha Produção LP x Simples". Benefícios sem encargos. */
+export function resumoFolha(salario: number, beneficio: number, p: Premissas): ResumoFolha {
+  const decimo = salario * p.decimo_pct, ferias = salario * p.ferias_pct
+  const baseProv = salario + decimo + ferias
+  const fgts = baseProv * p.fgts_pct, inss = baseProv * p.patronal_pct, rat = baseProv * p.rat_pct * p.fap, terceiros = baseProv * p.terceiros_pct
+  const custoSimples = baseProv + fgts + beneficio
+  const custoLpReal = baseProv + fgts + inss + rat + terceiros + beneficio
+  return { salario, decimo, ferias, baseProv, fgts, inss, rat, terceiros, beneficio, custoSimples, custoLpReal }
 }
 
 // CBS/IBS "por fora" absorvido como dedução: nos cenários SEM repasse da reforma
@@ -224,9 +249,10 @@ export function calcularCenario(base: BaseOperacional, p: Premissas, regime: Reg
   const mp = mul(receita, p.mp_pct)
   // Folha: custo = salário × (1 + encargos comuns + patronal do regime). Roteada por destino:
   // folhaCusto entra no CMV (Pessoal Direto); folhaDespesa entra em Despesas G&A (SG&A).
-  const folhaFator = 1 + encargosComuns(p) + patronalRegime(regime, p)
-  const folhaCusto = base.folhaCusto.map((s) => s * folhaFator)
-  const folhaDespesa = base.folhaDespesa.map((s) => s * folhaFator)
+  const folhaFator = fatorFolha(regime, p)
+  // custo de pessoal = salário × fator (provisões + encargos por regime) + benefícios (valor direto, sem encargo)
+  const folhaCusto = base.folhaCusto.map((s, i) => s * folhaFator + base.beneficioCusto[i])
+  const folhaDespesa = base.folhaDespesa.map((s, i) => s * folhaFator + base.beneficioDespesa[i])
   const cmv = add(add(mp, folhaCusto), base.outrosCustos)
   const despesasGA = add(base.despesasGA, folhaDespesa)
   const cbsAbs = receita.map((r) => cbsAbsorvidoMes(regime, r, p))
