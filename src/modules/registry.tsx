@@ -10,6 +10,7 @@ import { CaixaProjetado } from '../pages/financeiro/CaixaProjetado'
 import { CaixaOrcado } from '../pages/financeiro/CaixaOrcado'
 import { FaturamentoOmie } from '../pages/financeiro/FaturamentoOmie'
 import { FaturamentoBling } from '../pages/financeiro/FaturamentoBling'
+import { Orcamento } from '../pages/financeiro/Orcamento'
 import { FluxoProducao } from '../pages/operacoes/FluxoProducao'
 import { OrdensProducao } from '../pages/operacoes/OrdensProducao'
 import { Acompanhamento } from '../pages/operacoes/Acompanhamento'
@@ -106,6 +107,12 @@ const icFaturamento = (
   <>
     <path d="M6 2h12v20l-3-2-3 2-3-2-3 2V2z" strokeWidth="1.6" strokeLinejoin="round" />
     <path d="M9 7h6M9 11h6M9 15h4" strokeWidth="1.6" strokeLinecap="round" />
+  </>
+)
+const icOrcamento = (
+  <>
+    <path d="M4 20V10M9 20V4M14 20v-7M19 20V8" strokeWidth="1.8" strokeLinecap="round" />
+    <path d="M3 20h18" strokeWidth="1.6" strokeLinecap="round" />
   </>
 )
 const icFluxoCaixa = (
@@ -271,6 +278,9 @@ const TODAS_FRENTES: Frente[] = [
       { slug: 'caixa-orcado', label: 'Fluxo de Caixa Orçado', icon: icCaixaProjetado, element: <CaixaOrcado />, optIn: true },
       // Faturamento por Produto (Kanudos) — fonte Omie. optIn aditivo via VITE_MODULES_EXTRA="faturamento-omie".
       { slug: 'faturamento-omie', label: 'Faturamento', icon: icFaturamento, element: <FaturamentoOmie />, optIn: true },
+      // Orçamento (FP&A, Kanudos) — versões orçamentárias + simulador de regime tributário
+      // (LP / Simples Puro / Simples Híbrido / LP Reforma). optIn via VITE_MODULES_EXTRA="orcamento".
+      { slug: 'orcamento', label: 'Orçamento', icon: icOrcamento, element: <Orcamento />, optIn: true },
       // Faturamento por NF (MM) — fonte Bling (2 empresas: Simples/RPA). optIn aditivo via VITE_MODULES_EXTRA="faturamento-bling".
       { slug: 'faturamento-bling', label: 'Faturamento', icon: icFaturamento, element: <FaturamentoBling />, optIn: true },
       // Cadastros (Clientes/CNPJs/Sócios) — sob demanda, admin-only (dados pessoais dos sócios).

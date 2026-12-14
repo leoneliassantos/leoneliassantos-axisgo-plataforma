@@ -222,6 +222,28 @@ export const GUIA_FATURAMENTO_OMIE: GuiaUploadProps = {
   },
 }
 
+/* Orçamento (FP&A) — Kanudos. Importa a aba "DRE" da planilha de budget como uma versão. */
+export const GUIA_ORCAMENTO: GuiaUploadProps = {
+  title: 'Como importar uma versão do Orçamento',
+  subtitle: 'Subindo a planilha de budget — passo a passo',
+  resumo:
+    'Envie a planilha de budget (`.xlsx`). O sistema lê a aba **“DRE”** (a base de receitas e despesas) e cria uma **versão** orçamentária. A tributação dos cenários (Lucro Presumido, Simples Puro, Simples Híbrido, LP Reforma) é **calculada automaticamente** pelas premissas — você não precisa trazer as abas de cenário.',
+  passos: [
+    { titulo: 'Tenha a planilha com a aba “DRE”', texto: 'A base precisa estar na aba chamada **“DRE”**, com os meses **Jan…Dez** nas colunas e as linhas de **Receitas, Custos e Despesas**.' },
+    { titulo: 'Clique em “Importar versão”', texto: 'No painel **Opções**, clique em **“Importar versão”**, dê um **nome** (ex.: “Budget 2027 v1”) e escolha o arquivo.' },
+    { titulo: 'Confira a confirmação', texto: 'Aparece a **receita anual** lida. Os cenários e o **Comparativo** já aparecem calculados logo em seguida.' },
+    { titulo: 'Compare os regimes', texto: 'Na aba **Comparativo**, veja o **Resultado** e a **margem** de cada regime, com o **melhor** destacado no topo.' },
+  ],
+  aviso: {
+    titulo: 'Como os números são tratados',
+    itens: [
+      'Os **impostos** de cada regime são calculados pelo motor (reconciliado com a planilha) — não são lidos da planilha.',
+      'O sistema soma os **valores mensais** e recalcula os totais (ignora totais anuais com divergência manual na planilha).',
+      'As **premissas tributárias** (alíquotas, presunções, repasse) ficam salvas na versão e poderão ser editadas numa próxima fase.',
+    ],
+  },
+}
+
 export const GUIA_VENDAS: GuiaUploadProps = {
   title: 'Como atualizar Vendas',
   subtitle: 'Subindo Olist (Excel) ou Foodpro (PDF) — passo a passo',
