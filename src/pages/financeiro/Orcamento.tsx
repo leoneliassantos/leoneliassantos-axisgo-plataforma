@@ -6,15 +6,15 @@ import { GUIA_ORCAMENTO } from '../../components/guiasUpload'
 import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
 import { resolvePalette } from '../../lib/chartPalette'
 import {
-  REGIMES, PREMISSAS_META, PREMISSAS_PADRAO, zero12, baseDeLinhas, calcularTodos, calcularCenario, explicarRegime, resumoFolha, MESES,
-  type Premissas, type Cenario, type RegimeId, type LinhaBanco,
+  REGIMES, PREMISSAS_META, PREMISSAS_PADRAO, zero12, montarBase, calcularTodos, calcularCenario, explicarRegime, resumoFolha, MESES,
+  type Premissas, type Cenario, type RegimeId, type LinhaDetalhe, type MetaBeneficio,
 } from './orcamentoMotor'
 import { parseOrcamentoFile } from './orcamentoImport'
 
 /* Conta = uma linha do detalhe (editável), com os 12 meses pivotados. */
-interface Conta { bloco: string; grupo: string | null; linha_chave: string; label: string; ordem: number; valores: number[] }
-const contasParaLinhas = (contas: Conta[]): LinhaBanco[] =>
-  contas.flatMap((c) => c.valores.map((v, i) => ({ bloco: c.bloco, grupo: c.grupo, linha_chave: c.linha_chave, mes: i + 1, valor: v })))
+interface Conta { bloco: string; grupo: string | null; linha_chave: string; label: string; ordem: number; valores: number[]; quantidade?: number; meta?: MetaBeneficio | null }
+const contasParaDetalhe = (contas: Conta[]): LinhaDetalhe[] =>
+  contas.map((c) => ({ bloco: c.bloco, grupo: c.grupo, linha_chave: c.linha_chave, quantidade: c.quantidade, valores: c.valores, meta: c.meta }))
 // blocos editáveis nos ambientes de preenchimento (slug → rótulo)
 const AMBIENTES: { bloco: string; nome: string }[] = [
   { bloco: 'receita', nome: 'Receita' },
@@ -102,7 +102,7 @@ function OrcamentoView() {
   const [painelAberto, setPainelAberto] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const base = useMemo(() => (contas ? baseDeLinhas(contasParaLinhas(contas)) : null), [contas])
+  const base = useMemo(() => (contas ? montarBase(contasParaDetalhe(contas), premissas) : null), [contas, premissas])
   const detalhada = useMemo(() => !!contas && contas.some((c) => c.bloco === 'folha' || c.bloco === 'despesa'), [contas])
 
   const carregarVersoes = useCallback(async () => {
@@ -119,15 +119,15 @@ function OrcamentoView() {
   const carregarVersao = useCallback(async (id: number | null) => {
     if (!id || mode !== 'supabase' || !supabase) return
     const [rl, rp] = await Promise.all([
-      supabase.from('fin_orcamento_linhas').select('bloco, grupo, linha_chave, label, ordem, mes, valor').eq('versao_id', id),
+      supabase.from('fin_orcamento_linhas').select('bloco, grupo, linha_chave, label, ordem, mes, valor, quantidade, meta').eq('versao_id', id),
       supabase.from('fin_orcamento_premissas').select('chave, valor').eq('versao_id', id),
     ])
     // pivota as linhas (uma por mês) em contas (12 meses por linha)
-    type Row = { bloco: string | null; grupo: string | null; linha_chave: string; label: string | null; ordem: number | null; mes: number; valor: number | string }
+    type Row = { bloco: string | null; grupo: string | null; linha_chave: string; label: string | null; ordem: number | null; mes: number; valor: number | string; quantidade: number | string | null; meta: MetaBeneficio | null }
     const mapa = new Map<string, Conta>()
     for (const r of (rl.data ?? []) as Row[]) {
       let c = mapa.get(r.linha_chave)
-      if (!c) { c = { bloco: (r.bloco ?? '').toString(), grupo: r.grupo, linha_chave: r.linha_chave, label: (r.label ?? r.linha_chave).toString(), ordem: Number(r.ordem) || 0, valores: zero12() }; mapa.set(r.linha_chave, c) }
+      if (!c) { c = { bloco: (r.bloco ?? '').toString(), grupo: r.grupo, linha_chave: r.linha_chave, label: (r.label ?? r.linha_chave).toString(), ordem: Number(r.ordem) || 0, valores: zero12(), quantidade: r.quantidade == null ? 1 : Number(r.quantidade) || 0, meta: r.meta ?? null }; mapa.set(r.linha_chave, c) }
       const mi = Number(r.mes) - 1
       if (mi >= 0 && mi < 12) c.valores[mi] = Number(r.valor) || 0
     }
@@ -150,7 +150,7 @@ function OrcamentoView() {
 
   const premPayload = (p: Premissas) => PREMISSAS_META.map((m) => ({ chave: m.chave, valor: p[m.chave], label: m.label, grupo: m.grupo }))
   const linhasPayload = (cs: Conta[]) =>
-    cs.flatMap((c) => c.valores.map((v, i) => ({ bloco: c.bloco, grupo: c.grupo, linha_chave: c.linha_chave, label: c.label, ordem: c.ordem, mes: i + 1, valor: v })))
+    cs.flatMap((c) => c.valores.map((v, i) => ({ bloco: c.bloco, grupo: c.grupo, linha_chave: c.linha_chave, label: c.label, ordem: c.ordem, mes: i + 1, valor: v, quantidade: c.quantidade ?? 1, meta: c.meta ?? null })))
 
   // Persiste uma versão (nova se p_versao_id=null). Retorna o id salvo (ou null em erro).
   async function persistir(versaoId: number | null, nome: string, cs: Conta[], p: Premissas): Promise<number | null> {
@@ -237,6 +237,14 @@ function OrcamentoView() {
     setContas((cs) => cs && cs.map((c) => (c.linha_chave === chave ? { ...c, grupo: destino } : c)))
     setSujo(true)
   }, [])
+  const editarQtd = useCallback((chave: string, qtd: number) => {
+    setContas((cs) => cs && cs.map((c) => (c.linha_chave === chave ? { ...c, quantidade: qtd } : c)))
+    setSujo(true)
+  }, [])
+  const editarMeta = useCallback((chave: string, meta: Partial<MetaBeneficio>) => {
+    setContas((cs) => cs && cs.map((c) => (c.linha_chave === chave ? { ...c, meta: { ...(c.meta ?? {}), ...meta } } : c)))
+    setSujo(true)
+  }, [])
   const removerConta = useCallback((chave: string) => {
     setContas((cs) => cs && cs.filter((c) => c.linha_chave !== chave)); setSujo(true)
   }, [])
@@ -301,6 +309,7 @@ function OrcamentoView() {
           contas={contas} premissas={premissas} detalhada={detalhada} sujo={sujo} busy={busy}
           onEditar={editarConta} onEditarTodos={editarContaTodos} onRenomear={renomearConta}
           onRemover={removerConta} onAdicionar={adicionarConta} onPremissa={editarPremissa} onDestino={editarDestino}
+          onQtd={editarQtd} onMeta={editarMeta}
           onSalvar={salvar} onSalvarNova={salvarComoNova} onReimportar={() => fileRef.current?.click()}
         />
       ) : view === 'comparativo' ? (
@@ -534,11 +543,13 @@ interface PreencherProps {
   onAdicionar: (bloco: string, grupo: string | null) => void
   onPremissa: (chave: keyof Premissas, valor: number) => void
   onDestino: (chave: string, destino: string) => void
+  onQtd: (chave: string, qtd: number) => void
+  onMeta: (chave: string, meta: Partial<MetaBeneficio>) => void
   onSalvar: () => void; onSalvarNova: () => void; onReimportar: () => void
 }
 function Preencher(p: PreencherProps) {
   const [amb, setAmb] = useState<string>('despesa')
-  const cenarios = useMemo(() => calcularTodos(baseDeLinhas(contasParaLinhas(p.contas)), p.premissas), [p.contas, p.premissas])
+  const cenarios = useMemo(() => calcularTodos(montarBase(contasParaDetalhe(p.contas), p.premissas), p.premissas), [p.contas, p.premissas])
 
   if (!p.detalhada) {
     return (
@@ -564,7 +575,7 @@ function Preencher(p: PreencherProps) {
       {amb === 'premissas' ? (
         <PremissasEditor premissas={p.premissas} onPremissa={p.onPremissa} />
       ) : amb === 'folha' ? (
-        <FolhaAmbiente contas={p.contas} premissas={p.premissas} onEditar={p.onEditar} onEditarTodos={p.onEditarTodos} onRenomear={p.onRenomear} onRemover={p.onRemover} onAdicionar={p.onAdicionar} onDestino={p.onDestino} />
+        <FolhaAmbiente contas={p.contas} premissas={p.premissas} onEditar={p.onEditar} onEditarTodos={p.onEditarTodos} onRenomear={p.onRenomear} onRemover={p.onRemover} onAdicionar={p.onAdicionar} onDestino={p.onDestino} onQtd={p.onQtd} onMeta={p.onMeta} />
       ) : (
         <GradeMensal bloco={amb} contas={p.contas.filter((c) => c.bloco === amb)} onEditar={p.onEditar} onEditarTodos={p.onEditarTodos} onRenomear={p.onRenomear} onRemover={p.onRemover} onAdicionar={p.onAdicionar} />
       )}
@@ -589,87 +600,180 @@ function Preencher(p: PreencherProps) {
   )
 }
 
-/* Ambiente Folha: Salários (com encargos) + Benefícios (sem encargos) + resumo. */
-function FolhaAmbiente({ contas, premissas, onEditar, onEditarTodos, onRenomear, onRemover, onAdicionar, onDestino }: {
+/* Ambiente Folha: Salários (cargo+qtd, com encargos) + Benefícios (atribuíveis, sem encargos) + resumo. */
+function FolhaAmbiente({ contas, premissas, onEditar, onEditarTodos, onRenomear, onRemover, onAdicionar, onDestino, onQtd, onMeta }: {
   contas: Conta[]; premissas: Premissas
   onEditar: PreencherProps['onEditar']; onEditarTodos: PreencherProps['onEditarTodos']; onRenomear: PreencherProps['onRenomear']
   onRemover: PreencherProps['onRemover']; onAdicionar: PreencherProps['onAdicionar']; onDestino: PreencherProps['onDestino']
+  onQtd: PreencherProps['onQtd']; onMeta: PreencherProps['onMeta']
 }) {
   const folha = contas.filter((c) => c.bloco === 'folha')
   const benef = contas.filter((c) => c.bloco === 'beneficio')
-  const anual = (cs: Conta[]) => cs.reduce((s, c) => s + c.valores.reduce((a, b) => a + b, 0), 0)
-  const handlers = { onEditar, onEditarTodos, onRenomear, onRemover, onAdicionar, onDestino }
+  // base só da folha (p/ o resumo refletir qtd × unit + benefícios distribuídos)
+  const base = montarBase(contasParaDetalhe([...folha, ...benef]), premissas)
+  const salAnual = base.folhaCusto.concat(base.folhaDespesa).reduce((s, x) => s + x, 0)
+  const benAnual = base.beneficioCusto.concat(base.beneficioDespesa).reduce((s, x) => s + x, 0)
   return (
     <div className="flex flex-col gap-2">
-      <h4 className="text-[11px] font-bold uppercase tracking-wide text-muted">Salários <span className="font-normal normal-case">(cargo/pessoa — salário bruto; os encargos são calculados)</span></h4>
-      <FolhaGrade contas={folha} bloco="folha" rotuloItem="pessoa" placeholder="Nome / cargo (ex.: Masseiro)" {...handlers} />
-      <h4 className="mt-2 text-[11px] font-bold uppercase tracking-wide text-muted">Benefícios <span className="font-normal normal-case">(VT, VR, cesta básica… valor direto, sem encargos)</span></h4>
-      <FolhaGrade contas={benef} bloco="beneficio" rotuloItem="benefício" placeholder="Ex.: Vale-transporte" {...handlers} />
-      <div className="mt-1"><FolhaResumo salarioAnual={anual(folha)} beneficioAnual={anual(benef)} premissas={premissas} /></div>
+      <h4 className="text-[11px] font-bold uppercase tracking-wide text-muted">Salários <span className="font-normal normal-case">(cargo, quantidade e salário unitário; os encargos são calculados)</span></h4>
+      <SalarioGrade contas={folha} onEditar={onEditar} onEditarTodos={onEditarTodos} onRenomear={onRenomear} onRemover={onRemover} onAdicionar={onAdicionar} onDestino={onDestino} onQtd={onQtd} />
+      <h4 className="mt-2 text-[11px] font-bold uppercase tracking-wide text-muted">Benefícios <span className="font-normal normal-case">(VT, VR, cesta… valor unitário por pessoa; marque quem recebe)</span></h4>
+      <BeneficioGrade contas={benef} cargos={folha} onEditar={onEditar} onEditarTodos={onEditarTodos} onRenomear={onRenomear} onRemover={onRemover} onAdicionar={onAdicionar} onMeta={onMeta} />
+      <div className="mt-1"><FolhaResumo salarioAnual={salAnual} beneficioAnual={benAnual} premissas={premissas} /></div>
     </div>
   )
 }
 
-/* Folha: um item por linha (pessoa/benefício), com NOME + DESTINO (Custo/SG&A) + valor mês a mês. */
-function FolhaGrade({ contas, bloco = 'folha', rotuloItem = 'pessoa', placeholder = 'Nome da pessoa', onEditar, onEditarTodos, onRenomear, onRemover, onAdicionar, onDestino }: {
-  contas: Conta[]; bloco?: string; rotuloItem?: string; placeholder?: string
+const reajustarConta = (c: Conta, onEditarTodos: PreencherProps['onEditarTodos']) => {
+  const ps = window.prompt('Reajuste de quantos % (ex.: 5)?', '5'); if (ps === null) return
+  const ms = window.prompt('A partir de qual mês? (1 = Jan … 12 = Dez)', '6'); if (ms === null) return
+  const pct = parseCell(ps) / 100; const de = Math.max(1, Math.min(12, Math.round(parseCell(ms)))) - 1
+  onEditarTodos(c.linha_chave, c.valores.map((v, i) => (i >= de ? Math.round(v * (1 + pct) * 100) / 100 : v)))
+}
+
+/* Salários: cargo + destino + QUANTIDADE + salário unitário (mês a mês). Folha bruta = qtd × unit. */
+function SalarioGrade({ contas, onEditar, onEditarTodos, onRenomear, onRemover, onAdicionar, onDestino, onQtd }: {
+  contas: Conta[]
   onEditar: PreencherProps['onEditar']; onEditarTodos: PreencherProps['onEditarTodos']; onRenomear: PreencherProps['onRenomear']
-  onRemover: PreencherProps['onRemover']; onAdicionar: PreencherProps['onAdicionar']; onDestino: PreencherProps['onDestino']
+  onRemover: PreencherProps['onRemover']; onAdicionar: PreencherProps['onAdicionar']; onDestino: PreencherProps['onDestino']; onQtd: PreencherProps['onQtd']
 }) {
-  const colLabel = rotuloItem.charAt(0).toUpperCase() + rotuloItem.slice(1)
   const totCusto = zero12(), totDesp = zero12()
-  for (const c of contas) c.valores.forEach((v, i) => { (c.grupo === 'despesa' ? totDesp : totCusto)[i] += v })
-  const replicar = (c: Conta) => onEditarTodos(c.linha_chave, Array(12).fill(c.valores[0] || 0))
-  const reajustar = (c: Conta) => {
-    const ps = window.prompt('Reajuste de quantos % (ex.: 5)?', '5'); if (ps === null) return
-    const ms = window.prompt('A partir de qual mês? (1 = Jan … 12 = Dez)', '6'); if (ms === null) return
-    const pct = parseCell(ps) / 100; const de = Math.max(1, Math.min(12, Math.round(parseCell(ms)))) - 1
-    onEditarTodos(c.linha_chave, c.valores.map((v, i) => (i >= de ? Math.round(v * (1 + pct) * 100) / 100 : v)))
-  }
-  const TotRow = ({ lbl, vals, cor }: { lbl: string; vals: number[]; cor: string }) => (
-    <tr className="border-t border-line bg-paper/70 font-semibold" style={{ color: cor }}>
-      <td className="sticky left-0 z-10 bg-paper/70 px-3 py-1.5 text-left text-[11px]">{lbl}</td>
-      {vals.map((v, i) => <td key={i} className="px-2 py-1.5 text-right tabular-nums">{fmt0(v)}</td>)}
-      <td className="px-3 py-1.5 text-right tabular-nums">{fmt0(vals.reduce((s, x) => s + x, 0))}</td>
-      <td />
-    </tr>
-  )
+  for (const c of contas) { const q = c.quantidade ?? 1; c.valores.forEach((v, i) => { (c.grupo === 'despesa' ? totDesp : totCusto)[i] += q * v }) }
   return (
     <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-card">
       <table className="w-full table-fixed border-collapse text-[10px]">
-        <colgroup><col style={{ width: '19%' }} />{MESES.map((m) => <col key={m} />)}<col style={{ width: '7.5%' }} /><col style={{ width: '5%' }} /></colgroup>
+        <colgroup><col style={{ width: '18%' }} /><col style={{ width: '5%' }} />{MESES.map((m) => <col key={m} />)}<col style={{ width: '8%' }} /><col style={{ width: '4%' }} /></colgroup>
         <thead>
           <tr>
-            <th className="sticky left-0 top-0 z-30 bg-paper px-2 py-2 text-left text-[9.5px] font-bold uppercase tracking-wide text-muted">{colLabel} / destino</th>
+            <th className="sticky left-0 top-0 z-30 bg-paper px-2 py-2 text-left text-[9.5px] font-bold uppercase tracking-wide text-muted">Cargo / destino</th>
+            <th className="sticky top-0 z-20 bg-paper px-1 py-2 text-right text-[9.5px] font-bold uppercase text-muted">Qtd</th>
             {MESES.map((m) => <th key={m} className="sticky top-0 z-20 bg-paper px-1 py-2 text-right text-[9.5px] font-bold uppercase text-muted">{m}</th>)}
-            <th className="sticky top-0 z-20 bg-[#f1f0ec] px-1.5 py-2 text-right text-[9.5px] font-bold uppercase text-ink">Anual</th>
+            <th className="sticky top-0 z-20 bg-[#f1f0ec] px-1.5 py-2 text-right text-[9.5px] font-bold uppercase text-ink">Bruta/ano</th>
             <th className="sticky top-0 z-20 bg-paper px-1 py-2" />
           </tr>
         </thead>
         <tbody>
-          {contas.map((c) => (
-            <tr key={c.linha_chave} className="border-b border-line/50 hover:bg-paper/40">
-              <td className="sticky left-0 z-10 bg-surface px-2 py-1 text-left">
-                <input value={c.label} onChange={(e) => onRenomear(c.linha_chave, e.target.value)} placeholder={placeholder} className="block w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-[10.5px] font-medium text-ink outline-none hover:border-line focus:border-ink/40 focus:bg-white" />
-                <select value={c.grupo === 'despesa' ? 'despesa' : 'custo'} onChange={(e) => onDestino(c.linha_chave, e.target.value)} className="mt-0.5 w-full rounded border border-line bg-white px-1 py-0.5 text-[9.5px] font-semibold text-muted outline-none focus:border-ink/40">
-                  <option value="custo">→ Custo (fábrica)</option>
-                  <option value="despesa">→ Despesas SG&amp;A</option>
-                </select>
-              </td>
-              {c.valores.map((v, i) => <td key={i} className="px-0.5 py-0.5 text-right"><CelulaNum valor={v} onCommit={(nv) => onEditar(c.linha_chave, i, nv)} /></td>)}
-              <td className="overflow-hidden px-1.5 py-1 text-right font-semibold tabular-nums text-ink">{fmt0(c.valores.reduce((s, x) => s + x, 0))}</td>
-              <td className="whitespace-nowrap px-2 py-1 text-right">
-                <button onClick={() => replicar(c)} title="Repetir o salário de Janeiro nos 12 meses" className="px-1 text-muted hover:text-ink">↔</button>
-                <button onClick={() => reajustar(c)} title="Reajuste % a partir de um mês" className="px-1 text-muted hover:text-ink">%</button>
-                <button onClick={() => onRemover(c.linha_chave)} title="Remover pessoa" className="px-1 text-red-600 hover:text-red-800">✕</button>
-              </td>
-            </tr>
-          ))}
-          <tr><td className="sticky left-0 z-10 bg-surface px-3 py-1.5"><button onClick={() => onAdicionar(bloco, 'custo')} className="text-[11.5px] font-semibold text-ink underline decoration-dotted hover:opacity-70">+ adicionar {rotuloItem}</button></td><td colSpan={13} /></tr>
-          <TotRow lbl="Total → Custo (fábrica)" vals={totCusto} cor={COR_POS} />
-          <TotRow lbl="Total → Despesas SG&A" vals={totDesp} cor={COR_IMP} />
+          {contas.map((c) => {
+            const q = c.quantidade ?? 1
+            return (
+              <tr key={c.linha_chave} className="border-b border-line/50 hover:bg-paper/40">
+                <td className="sticky left-0 z-10 bg-surface px-2 py-1 text-left">
+                  <input value={c.label} onChange={(e) => onRenomear(c.linha_chave, e.target.value)} placeholder="Nome / cargo (ex.: Masseiro)" className="block w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-[10.5px] font-medium text-ink outline-none hover:border-line focus:border-ink/40 focus:bg-white" />
+                  <select value={c.grupo === 'despesa' ? 'despesa' : 'custo'} onChange={(e) => onDestino(c.linha_chave, e.target.value)} className="mt-0.5 w-full rounded border border-line bg-white px-1 py-0.5 text-[9.5px] font-semibold text-muted outline-none focus:border-ink/40">
+                    <option value="custo">→ Custo (fábrica)</option>
+                    <option value="despesa">→ Despesas SG&amp;A</option>
+                  </select>
+                </td>
+                <td className="px-0.5 py-0.5 text-right"><CelulaNum valor={q} onCommit={(nv) => onQtd(c.linha_chave, nv)} /></td>
+                {c.valores.map((v, i) => <td key={i} className="px-0.5 py-0.5 text-right"><CelulaNum valor={v} onCommit={(nv) => onEditar(c.linha_chave, i, nv)} /></td>)}
+                <td className="overflow-hidden px-1.5 py-1 text-right font-semibold tabular-nums text-ink">{fmt0(q * c.valores.reduce((s, x) => s + x, 0))}</td>
+                <td className="whitespace-nowrap px-1 py-1 text-right">
+                  <button onClick={() => onEditarTodos(c.linha_chave, Array(12).fill(c.valores[0] || 0))} title="Repetir Janeiro nos 12 meses" className="px-0.5 text-muted hover:text-ink">↔</button>
+                  <button onClick={() => reajustarConta(c, onEditarTodos)} title="Reajuste % a partir de um mês" className="px-0.5 text-muted hover:text-ink">%</button>
+                  <button onClick={() => onRemover(c.linha_chave)} title="Remover cargo" className="px-0.5 text-red-600 hover:text-red-800">✕</button>
+                </td>
+              </tr>
+            )
+          })}
+          <tr><td className="sticky left-0 z-10 bg-surface px-2 py-1.5" colSpan={2}><button onClick={() => onAdicionar('folha', 'custo')} className="text-[11.5px] font-semibold text-ink underline decoration-dotted hover:opacity-70">+ adicionar cargo</button></td><td colSpan={13} /></tr>
+          <tr className="border-t border-line bg-paper/70 font-semibold" style={{ color: COR_POS }}>
+            <td className="sticky left-0 z-10 bg-paper/70 px-2 py-1.5 text-left text-[11px]" colSpan={2}>Folha bruta → Custo (fábrica)</td>
+            {totCusto.map((v, i) => <td key={i} className="px-1 py-1.5 text-right tabular-nums">{fmt0(v)}</td>)}
+            <td className="px-1.5 py-1.5 text-right tabular-nums">{fmt0(totCusto.reduce((s, x) => s + x, 0))}</td><td />
+          </tr>
+          <tr className="bg-paper/70 font-semibold" style={{ color: COR_IMP }}>
+            <td className="sticky left-0 z-10 bg-paper/70 px-2 py-1.5 text-left text-[11px]" colSpan={2}>Folha bruta → Despesas SG&A</td>
+            {totDesp.map((v, i) => <td key={i} className="px-1 py-1.5 text-right tabular-nums">{fmt0(v)}</td>)}
+            <td className="px-1.5 py-1.5 text-right tabular-nums">{fmt0(totDesp.reduce((s, x) => s + x, 0))}</td><td />
+          </tr>
         </tbody>
       </table>
+    </div>
+  )
+}
+
+/* Benefícios: nome + unidade (mês/dia) + desconto% + valor unitário/pessoa (mês a mês) +
+ * "Aplicar a…" (modal com os cargos). Distribuição automática no motor (montarBase). */
+function BeneficioGrade({ contas, cargos, onEditar, onEditarTodos, onRenomear, onRemover, onAdicionar, onMeta }: {
+  contas: Conta[]; cargos: Conta[]
+  onEditar: PreencherProps['onEditar']; onEditarTodos: PreencherProps['onEditarTodos']; onRenomear: PreencherProps['onRenomear']
+  onRemover: PreencherProps['onRemover']; onAdicionar: PreencherProps['onAdicionar']; onMeta: PreencherProps['onMeta']
+}) {
+  const [modal, setModal] = useState<string | null>(null)
+  const benefModal = contas.find((c) => c.linha_chave === modal)
+  const toggleCargo = (benefChave: string, cargoChave: string, aplic: string[]) => {
+    const novo = aplic.includes(cargoChave) ? aplic.filter((x) => x !== cargoChave) : [...aplic, cargoChave]
+    onMeta(benefChave, { aplicaveis: novo })
+  }
+  return (
+    <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-card">
+      <table className="w-full table-fixed border-collapse text-[10px]">
+        <colgroup><col style={{ width: '22%' }} />{MESES.map((m) => <col key={m} />)}<col style={{ width: '8%' }} /><col style={{ width: '4%' }} /></colgroup>
+        <thead>
+          <tr>
+            <th className="sticky left-0 top-0 z-30 bg-paper px-2 py-2 text-left text-[9.5px] font-bold uppercase tracking-wide text-muted">Benefício</th>
+            {MESES.map((m) => <th key={m} className="sticky top-0 z-20 bg-paper px-1 py-2 text-right text-[9.5px] font-bold uppercase text-muted">{m}</th>)}
+            <th className="sticky top-0 z-20 bg-[#f1f0ec] px-1.5 py-2 text-right text-[9.5px] font-bold uppercase text-ink">Unit/ano</th>
+            <th className="sticky top-0 z-20 bg-paper px-1 py-2" />
+          </tr>
+        </thead>
+        <tbody>
+          {contas.map((c) => {
+            const meta = c.meta ?? {}
+            const aplic = meta.aplicaveis ?? []
+            return (
+              <tr key={c.linha_chave} className="border-b border-line/50 hover:bg-paper/40">
+                <td className="sticky left-0 z-10 bg-surface px-2 py-1 text-left">
+                  <input value={c.label} onChange={(e) => onRenomear(c.linha_chave, e.target.value)} placeholder="Ex.: Vale-transporte" className="block w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-[10.5px] font-medium text-ink outline-none hover:border-line focus:border-ink/40 focus:bg-white" />
+                  <div className="mt-0.5 flex items-center gap-1">
+                    <select value={meta.unidade ?? 'mes'} onChange={(e) => onMeta(c.linha_chave, { unidade: e.target.value as 'mes' | 'dia' })} className="rounded border border-line bg-white px-0.5 py-0.5 text-[9px] text-muted outline-none focus:border-ink/40" title="Unidade do valor: por mês ou por dia (× dias úteis)">
+                      <option value="mes">/mês</option>
+                      <option value="dia">/dia</option>
+                    </select>
+                    <span className="text-[9px] text-muted" title="Desconto do funcionário (ex.: VT 6% do salário)">desc</span>
+                    <input defaultValue={((meta.desconto_pct ?? 0) * 100).toLocaleString('pt-BR')} onBlur={(e) => onMeta(c.linha_chave, { desconto_pct: parseCell(e.target.value) / 100 })} className="w-7 rounded border border-line bg-white px-0.5 py-0.5 text-right text-[9px] text-muted outline-none focus:border-ink/40" title="Desconto do funcionário (%)" />
+                    <span className="text-[9px] text-muted">%</span>
+                    <button onClick={() => setModal(c.linha_chave)} className="ml-auto rounded border border-line bg-paper px-1 py-0.5 text-[9px] font-semibold text-ink hover:bg-white" title="Escolher quais cargos recebem">Aplicar a ({aplic.length})</button>
+                  </div>
+                </td>
+                {c.valores.map((v, i) => <td key={i} className="px-0.5 py-0.5 text-right"><CelulaNum valor={v} onCommit={(nv) => onEditar(c.linha_chave, i, nv)} /></td>)}
+                <td className="overflow-hidden px-1.5 py-1 text-right font-semibold tabular-nums text-ink">{fmt0(c.valores.reduce((s, x) => s + x, 0))}</td>
+                <td className="whitespace-nowrap px-1 py-1 text-right">
+                  <button onClick={() => onEditarTodos(c.linha_chave, Array(12).fill(c.valores[0] || 0))} title="Repetir Janeiro nos 12 meses" className="px-0.5 text-muted hover:text-ink">↔</button>
+                  <button onClick={() => onRemover(c.linha_chave)} title="Remover benefício" className="px-0.5 text-red-600 hover:text-red-800">✕</button>
+                </td>
+              </tr>
+            )
+          })}
+          <tr><td className="sticky left-0 z-10 bg-surface px-2 py-1.5"><button onClick={() => onAdicionar('beneficio', 'custo')} className="text-[11.5px] font-semibold text-ink underline decoration-dotted hover:opacity-70">+ adicionar benefício</button></td><td colSpan={14} /></tr>
+        </tbody>
+      </table>
+      {benefModal && (
+        <div className="fixed inset-0 z-[80] grid place-items-center bg-black/40 p-4">
+          <div className="flex max-h-[80vh] w-full max-w-md flex-col rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-[14px] font-bold text-ink">Quem recebe: {benefModal.label || 'benefício'}</h3>
+              <button onClick={() => setModal(null)} className="text-muted hover:text-ink" aria-label="Fechar">✕</button>
+            </div>
+            <p className="mt-0.5 text-[11.5px] text-muted">Marque os cargos que têm direito. O custo é distribuído por pessoa (× quantidade), com o desconto configurado.</p>
+            <div className="mt-3 min-h-0 flex-1 overflow-auto rounded-lg border border-line">
+              {cargos.length === 0 && <p className="p-4 text-center text-[12px] text-muted">Cadastre os cargos em Salários primeiro.</p>}
+              {cargos.map((cg) => {
+                const aplic = benefModal.meta?.aplicaveis ?? []
+                const on = aplic.includes(cg.linha_chave)
+                return (
+                  <label key={cg.linha_chave} className="flex cursor-pointer items-center gap-2 border-b border-line/60 px-3 py-1.5 text-[12.5px] hover:bg-paper last:border-0">
+                    <input type="checkbox" checked={on} onChange={() => toggleCargo(benefModal.linha_chave, cg.linha_chave, aplic)} className="accent-ink" />
+                    <span className="flex-1 text-ink">{cg.label || '(sem nome)'}</span>
+                    <span className="text-[11px] text-muted">{cg.quantidade ?? 1} pess. · {cg.grupo === 'despesa' ? 'SG&A' : 'Custo'}</span>
+                  </label>
+                )
+              })}
+            </div>
+            <div className="mt-3 flex justify-end"><button onClick={() => setModal(null)} className="rounded-lg bg-ink px-3 py-1.5 text-[12px] font-bold text-white hover:brightness-125">Fechar</button></div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

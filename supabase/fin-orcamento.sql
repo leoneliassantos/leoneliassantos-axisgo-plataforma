@@ -35,9 +35,14 @@ create table if not exists public.fin_orcamento_linhas (
   label       text,
   ordem       integer default 0,
   mes         integer not null check (mes between 1 and 12),
-  valor       numeric(16,2) default 0
+  valor       numeric(16,2) default 0,
+  quantidade  numeric(12,2) default 1,   -- qtd de pessoas por cargo (folha); benefícios usam na distribuição
+  meta        jsonb                      -- config do benefício: {unidade, desconto_pct, aplicaveis[]}
 );
 create index if not exists ix_orc_linhas_versao on public.fin_orcamento_linhas (versao_id);
+-- instâncias que já tinham a tabela ganham as colunas novas (retrocompatível):
+alter table public.fin_orcamento_linhas add column if not exists quantidade numeric(12,2) default 1;
+alter table public.fin_orcamento_linhas add column if not exists meta jsonb;
 
 -- 3) Premissas tributárias por versão ---------------------------------
 create table if not exists public.fin_orcamento_premissas (
@@ -77,9 +82,10 @@ begin
   delete from public.fin_orcamento_linhas    where versao_id = v_id;
   delete from public.fin_orcamento_premissas where versao_id = v_id;
 
-  insert into public.fin_orcamento_linhas (versao_id, bloco, grupo, linha_chave, label, ordem, mes, valor)
+  insert into public.fin_orcamento_linhas (versao_id, bloco, grupo, linha_chave, label, ordem, mes, valor, quantidade, meta)
   select v_id, r->>'bloco', r->>'grupo', r->>'linha_chave', r->>'label',
-         coalesce((r->>'ordem')::int, 0), (r->>'mes')::int, coalesce((r->>'valor')::numeric, 0)
+         coalesce((r->>'ordem')::int, 0), (r->>'mes')::int, coalesce((r->>'valor')::numeric, 0),
+         coalesce((r->>'quantidade')::numeric, 1), (r->'meta')
   from jsonb_array_elements(p_linhas) as r;
 
   insert into public.fin_orcamento_premissas (versao_id, chave, valor, label, grupo)

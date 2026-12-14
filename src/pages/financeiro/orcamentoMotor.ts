@@ -56,6 +56,7 @@ export interface Premissas {
   rat_pct: number             // 0.03   — RAT (só LP / Lucro Real)
   fap: number                 // 1.0    — multiplicador FAP sobre o RAT
   terceiros_pct: number       // 0.058  — Terceiros/Sistema S (só LP / Lucro Real)
+  dias_uteis: number          // 22     — dias úteis/mês (benefícios por dia, ex. VT)
 }
 
 export const PREMISSAS_PADRAO: Premissas = {
@@ -65,6 +66,7 @@ export const PREMISSAS_PADRAO: Premissas = {
   irpj_adicional_pct: 0.10, irpj_adicional_teto: 20000, presuncao_csll: 0.12, csll_pct: 0.09,
   repasse_cbs_ibs: 0.113,
   decimo_pct: 0.083333, ferias_pct: 0.111111, fgts_pct: 0.08, patronal_pct: 0.20, rat_pct: 0.03, fap: 1.0, terceiros_pct: 0.058,
+  dias_uteis: 22,
 }
 // Salário mensal semeado no import (a aba "DRE" base vem com Pessoal Direto zerado). ~39.142
 // reproduz, com os encargos comuns, a folha-base de 49.883 que estava na planilha.
@@ -94,6 +96,7 @@ export const PREMISSAS_META: { chave: keyof Premissas; label: string; grupo: str
   { chave: 'rat_pct', label: 'RAT (só LP e Lucro Real)', grupo: 'Folha', pct: true },
   { chave: 'fap', label: 'FAP — multiplicador do RAT', grupo: 'Folha' },
   { chave: 'terceiros_pct', label: 'Terceiros/Sistema S (só LP e Lucro Real)', grupo: 'Folha', pct: true },
+  { chave: 'dias_uteis', label: 'Dias úteis/mês (benefícios por dia, ex. VT)', grupo: 'Folha' },
 ]
 
 /* -------------------------- base operacional -------------------------- */
@@ -152,6 +155,64 @@ export function baseDeLinhas(linhas: LinhaBanco[]): BaseOperacional {
     else if (ch === 'despesas_ga') acc.despesa[m] += v
     else if (ch === 'financeiro') acc.financeiro[m] += v
     else if (ch === 'capex') acc.capex[m] += v
+  }
+  return {
+    receita: acc.receita, devolucoes: acc.devolucoes, folhaCusto: acc.folhaCusto, folhaDespesa: acc.folhaDespesa,
+    beneficioCusto: acc.beneficioCusto, beneficioDespesa: acc.beneficioDespesa,
+    outrosCustos: acc.custo, despesasGA: acc.despesa, financeiro: acc.financeiro, capex: acc.capex,
+  }
+}
+
+/* ---- modelo estruturado (detalhe editável) p/ folha com quantidade e benefícios atribuídos ---- */
+export interface MetaBeneficio { unidade?: 'mes' | 'dia'; desconto_pct?: number; aplicaveis?: string[] }
+export interface LinhaDetalhe {
+  bloco: string; grupo?: string | null; linha_chave: string
+  quantidade?: number; valores: Vetor12; meta?: MetaBeneficio | null
+}
+
+/* Monta a BaseOperacional a partir do DETALHE estruturado:
+ *  - salários: folha bruta = quantidade × salário unitário (célula), por destino (grupo custo/despesa);
+ *  - benefícios: distribuídos sobre os cargos marcados (meta.aplicaveis) — por pessoa, com desconto
+ *    (ex. VT: min(valor, salário_unit × desconto_pct)) e unidade 'dia' × dias_uteis; roteados pelo
+ *    destino do CARGO. Os demais blocos somam direto (receita/custo/despesa/financeiro/capex). */
+export function montarBase(linhas: LinhaDetalhe[], p: Premissas): BaseOperacional {
+  const acc: Record<string, Vetor12> = {
+    receita: zero12(), devolucoes: zero12(), folhaCusto: zero12(), folhaDespesa: zero12(),
+    beneficioCusto: zero12(), beneficioDespesa: zero12(), custo: zero12(), despesa: zero12(), financeiro: zero12(), capex: zero12(),
+  }
+  // cargos (p/ distribuir benefícios): chave → { qtd, unit[], destino }
+  const cargos = new Map<string, { qtd: number; unit: Vetor12; destino: 'custo' | 'despesa' }>()
+  for (const l of linhas) {
+    const b = (l.bloco || '').toString()
+    const destino: 'custo' | 'despesa' = (l.grupo || '').toString() === 'despesa' ? 'despesa' : 'custo'
+    const qtd = l.quantidade == null ? 1 : Number(l.quantidade) || 0
+    if (b === 'folha') {
+      const alvo = destino === 'despesa' ? acc.folhaDespesa : acc.folhaCusto
+      for (let i = 0; i < 12; i++) alvo[i] += qtd * (Number(l.valores[i]) || 0)
+      cargos.set(l.linha_chave, { qtd, unit: l.valores.map((v) => Number(v) || 0), destino })
+    } else if (b === 'receita') for (let i = 0; i < 12; i++) acc.receita[i] += Number(l.valores[i]) || 0
+    else if (b === 'deducao') for (let i = 0; i < 12; i++) acc.devolucoes[i] += Number(l.valores[i]) || 0
+    else if (b === 'custo') for (let i = 0; i < 12; i++) acc.custo[i] += Number(l.valores[i]) || 0
+    else if (b === 'despesa') for (let i = 0; i < 12; i++) acc.despesa[i] += Number(l.valores[i]) || 0
+    else if (b === 'financeiro') for (let i = 0; i < 12; i++) acc.financeiro[i] += Number(l.valores[i]) || 0
+    else if (b === 'capex') for (let i = 0; i < 12; i++) acc.capex[i] += Number(l.valores[i]) || 0
+  }
+  // benefícios: distribui sobre os cargos marcados
+  for (const l of linhas) {
+    if ((l.bloco || '') !== 'beneficio') continue
+    const meta = l.meta || {}
+    const porDia = meta.unidade === 'dia'
+    const desc = Number(meta.desconto_pct) || 0
+    const aplic = meta.aplicaveis || []
+    for (const chave of aplic) {
+      const cargo = cargos.get(chave); if (!cargo) continue
+      const alvo = cargo.destino === 'despesa' ? acc.beneficioDespesa : acc.beneficioCusto
+      for (let i = 0; i < 12; i++) {
+        const valorMensal = (Number(l.valores[i]) || 0) * (porDia ? p.dias_uteis : 1)
+        const desconto = Math.min(valorMensal, cargo.unit[i] * desc)
+        alvo[i] += cargo.qtd * (valorMensal - desconto)
+      }
+    }
   }
   return {
     receita: acc.receita, devolucoes: acc.devolucoes, folhaCusto: acc.folhaCusto, folhaDespesa: acc.folhaDespesa,
