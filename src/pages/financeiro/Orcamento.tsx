@@ -267,6 +267,13 @@ function OrcamentoView() {
               {versoes.map((v) => <option key={v.id} value={v.id}>{v.nome}</option>)}
             </select>
           )}
+          {isAdmin && versaoSel != null && (
+            <button onClick={() => excluirVersao(versaoSel)} title="Excluir esta versão"
+              className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1.5 text-[12px] font-semibold text-red-700 transition hover:border-red-300 hover:bg-red-50">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" /></svg>
+              Excluir versão
+            </button>
+          )}
           <BotaoOpcoes onClick={() => setPainelAberto(true)} ativos={0} />
         </div>
       </div>
@@ -306,8 +313,7 @@ function OrcamentoView() {
               className="rounded-lg bg-ink px-3 py-2 text-[12px] font-bold text-white shadow-brand transition hover:brightness-125 disabled:opacity-50">
               {busy ? 'Processando…' : 'Importar versão (planilha)'}
             </button>
-            <p className="text-[11px] text-muted">Lê a aba “DRE” da planilha de budget e cria uma nova versão. Os cenários são calculados automaticamente.</p>
-            {versaoSel != null && <button onClick={() => excluirVersao(versaoSel)} className="mt-1 text-[11px] font-semibold text-red-700 underline hover:opacity-70">Excluir a versão selecionada</button>}
+            <p className="text-[11px] text-muted">Lê a aba “DRE” da planilha de budget e cria uma nova versão. Os cenários são calculados automaticamente. Para excluir, use o botão “Excluir versão” no topo.</p>
           </SecaoPainel>
         )}
         <SecaoPainel titulo="Guia">
