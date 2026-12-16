@@ -11,6 +11,12 @@ import { parsePubliAOA, parseBaseFaturamentoAOA, MESES_PT, type FaturamentoRow }
 import { apelidoEmpresa } from './razaoDre'
 import { resolveKpiGradient } from '../../lib/chartPalette'
 
+// Rótulos adaptados por cliente (opt-in): VITE_FAT_ESCOPO=1 → "origem" vira "Escopo" (MRS).
+const ESCOPO_MODE = (import.meta.env.VITE_FAT_ESCOPO as string | undefined)?.trim() === '1'
+const LBL_UNI = ESCOPO_MODE ? 'Escopo' : 'Unidade'
+const LBL_UNI_NEG = ESCOPO_MODE ? 'Escopo' : 'Unidade de negócio'
+const LBL_DESC = ESCOPO_MODE ? 'Descrição' : 'Descrição (evento)'
+
 /* ================================================================== *
  *  Faturamento — Lista analítica (base do Publi)
  *  O admin sobe o "Mapa de Faturamento" (.xlsx) do Publi por empresa;
@@ -474,8 +480,8 @@ export function FaturamentoLista() {
                 </select>
               </div>
             </div>
-            <select className="periodo-sel" value={unidadeSel} onChange={(e) => setUnidadeSel(e.target.value)} title="Unidade de negócio">
-              <option value="todos">Todas as unidades</option>
+            <select className="periodo-sel" value={unidadeSel} onChange={(e) => setUnidadeSel(e.target.value)} title={LBL_UNI_NEG}>
+              <option value="todos">{ESCOPO_MODE ? 'Todos os escopos' : 'Todas as unidades'}</option>
               {unidades.map((u) => <option key={u} value={u}>{u}</option>)}
             </select>
             <select className="periodo-sel" value={statusSel} onChange={(e) => setStatusSel(e.target.value as typeof statusSel)} title="Situação">
@@ -558,8 +564,8 @@ export function FaturamentoLista() {
               <tr>
                 <th className="l">Cliente</th>
                 <th className="l">Sacado</th>
-                <th className="l">Unidade</th>
-                <th className="l">Descrição (evento)</th>
+                <th className="l">{LBL_UNI}</th>
+                <th className="l">{LBL_DESC}</th>
                 <th>NF</th>
                 <th className="l">ECs</th>
                 <th className="l">PIT</th>

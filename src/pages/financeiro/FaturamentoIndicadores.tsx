@@ -52,6 +52,15 @@ function mesesEntre(a: string, b: string): string[] {
   return out
 }
 
+// Rótulos adaptados por cliente (opt-in): VITE_FAT_ESCOPO=1 → "unidade de negócio" vira "Escopo" (MRS).
+const ESCOPO_MODE = (import.meta.env.VITE_FAT_ESCOPO as string | undefined)?.trim() === '1'
+const LBL_UNI = ESCOPO_MODE ? 'Escopo' : 'Unidade'
+const LBL_POR_UNI = ESCOPO_MODE ? 'Por escopo (waterfall)' : 'Por unidade de negócio (waterfall)'
+const LBL_POR_UNI_TIP = ESCOPO_MODE
+  ? 'Cada escopo (Ilustração, Diagramação, Revisão...) empilha até o faturamento total do período. A última barra é o Total.'
+  : 'Cada unidade (origem do Publi) empilha até o faturamento total do período. A última barra é o Total.'
+const LBL_FAT_POR_UNI = ESCOPO_MODE ? 'Faturamento por escopo' : 'Faturamento por unidade de negócio'
+
 interface SerieLocal { mes: string; label: string; valor: number; qtd: number }
 
 export function FaturamentoIndicadores() {
@@ -210,7 +219,7 @@ export function FaturamentoIndicadores() {
     const total = ind.totalFaturado
     const linhas: (string | number)[][] = ind.porUnidade.map((u) => [u.nome, u.qtd, Math.round(u.valor), total ? Math.round((u.valor / total) * 100) : 0])
     if (ind.porUnidade.length) linhas.push(['TOTAL', ind.qtdNotas, Math.round(total), 100])
-    return { titulo: 'Faturamento por unidade de negócio', arquivo: 'Faturamento por unidade.xlsx', colunas: [{ label: 'Unidade', tipo: 'texto' }, { label: 'Notas', tipo: 'num' }, { label: 'Valor (R$)', tipo: 'num' }, { label: '% do total', tipo: 'pct' }], linhas }
+    return { titulo: LBL_FAT_POR_UNI, arquivo: 'Faturamento por unidade.xlsx', colunas: [{ label: LBL_UNI, tipo: 'texto' }, { label: 'Notas', tipo: 'num' }, { label: 'Valor (R$)', tipo: 'num' }, { label: '% do total', tipo: 'pct' }], linhas }
   }
   const detEvolucao = (): Detalhe => {
     const linhas: (string | number)[][] = serie.map((s) => [s.label, s.qtd, Math.round(s.valor)])
@@ -255,7 +264,7 @@ export function FaturamentoIndicadores() {
             </div>
           </div>
           <MultiSelect label="Cliente" opcoes={clientes} value={selCli} onChange={setSelCli} busca />
-          <MultiSelect label="Unidade" opcoes={unidades} value={selUni} onChange={setSelUni} />
+          <MultiSelect label={LBL_UNI} opcoes={unidades} value={selUni} onChange={setSelUni} />
           {temFiltro && (
             <button
               className="mt-1 self-start rounded-md border border-line px-2.5 py-1 text-[12px] font-medium text-muted transition hover:bg-paper"
@@ -282,7 +291,7 @@ export function FaturamentoIndicadores() {
         <Tile className="col-span-12 lg:col-span-5 lg:row-span-2" titulo="Evolução do faturamento" tip="Valor faturado por mês de emissão, no período e filtros escolhidos." onDetalhes={() => setDetalhe(detEvolucao())}>
           <AreaFaturamento serie={serie} />
         </Tile>
-        <Tile className="col-span-12 lg:col-span-4" titulo="Por unidade de negócio (waterfall)" tip="Cada unidade (origem do Publi) empilha até o faturamento total do período. A última barra é o Total." onDetalhes={() => setDetalhe(detUnidade())}>
+        <Tile className="col-span-12 lg:col-span-4" titulo={LBL_POR_UNI} tip={LBL_POR_UNI_TIP} onDetalhes={() => setDetalhe(detUnidade())}>
           <WaterfallUnidade itens={ind.porUnidade} total={ind.totalFaturado} />
         </Tile>
         <Tile className="col-span-12 lg:col-span-3 lg:row-span-2" titulo="Concentração por cliente" tip="Participação de cada cliente no faturamento. O donut resume os 6 maiores (o resto em “Outras”); veja Detalhes para todos." onDetalhes={() => setDetalhe(detClientes())}>
