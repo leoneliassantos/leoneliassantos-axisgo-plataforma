@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../auth/AuthContext'
@@ -233,8 +233,8 @@ export function Indicadores() {
 
       {/* Grid de gráficos — 2 linhas que preenchem a altura */}
       <div className="grid min-h-0 flex-1 grid-cols-12 grid-rows-2 gap-2">
-        <Tile className="col-span-12 lg:col-span-5 lg:row-span-2" titulo="Evolução do Saldo de Caixa" tip="Trajetória do saldo de caixa mês a mês. A linha tracejada marca o zero; pontos em laranja queimado indicam saldo negativo." onDetalhes={() => setDetalhe(detalheSaldo())}>
-          <AreaSaldo saldo={m.saldo} labels={m.labels} minIdx={m.minIdx} />
+        <Tile className="col-span-12 lg:col-span-5 lg:row-span-2" titulo="Evolução do Saldo de Caixa" tip="Trajetória do saldo de caixa mês a mês. Passe o mouse para ver o valor de cada mês. A linha tracejada marca o zero; pontos em tom queimado indicam saldo negativo." onDetalhes={() => setDetalhe(detalheSaldo())}>
+          <AreaSaldo saldo={m.saldo} labels={m.labels} minIdx={m.minIdx} geracao={m.totR - m.totP} />
         </Tile>
         <Tile className="col-span-12 lg:col-span-4" titulo="Recebimentos × Pagamentos" tip="Compara, mês a mês, o total de entradas (laranja) e saídas (salmão) de caixa." onDetalhes={() => setDetalhe(detalheRecebPag())}>
           <BarrasMensais receb={m.receb} pag={m.pag} labels={m.labels} />
@@ -484,10 +484,12 @@ function KpiTexto({ lbl, valor, foot, tip }: { lbl: string; valor: string; foot:
 }
 
 /* ---------------------------- gráficos --------------------------- */
-function AreaSaldo({ saldo, labels, minIdx }: { saldo: number[]; labels: string[]; minIdx: number }) {
+function AreaSaldo({ saldo, labels, minIdx, geracao }: { saldo: number[]; labels: string[]; minIdx: number; geracao: number }) {
   // Mede o próprio quadro para preencher 100% (ao ganhar altura, o gráfico cresce de verdade).
   const ref = useRef<HTMLDivElement>(null)
+  const svgRef = useRef<SVGSVGElement>(null)
   const [dim, setDim] = useState({ w: 520, h: 320 })
+  const [hover, setHover] = useState<number | null>(null)
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
@@ -512,33 +514,78 @@ function AreaSaldo({ saldo, labels, minIdx }: { saldo: number[]; labels: string[
   const zeroY = ys(0)
   const pts = saldo.map((v, i) => `${xs(i)},${ys(v)}`).join(' ')
   const area = `M ${xs(0)},${zeroY} L ${pts} L ${xs(n - 1)},${zeroY} Z`
+
+  // Mapeia a posição do mouse para o mês mais próximo (crosshair + tooltip).
+  function onMove(e: MouseEvent<SVGSVGElement>) {
+    const svg = svgRef.current
+    if (!svg || n === 0) return
+    const r = svg.getBoundingClientRect()
+    const mx = ((e.clientX - r.left) / r.width) * W
+    const i = n === 1 ? 0 : Math.max(0, Math.min(n - 1, Math.round((mx - padL) / (innerW / denom))))
+    setHover(i)
+  }
+
+  const gerou = geracao >= 0
   return (
-    <div ref={ref} className="h-full w-full">
-      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: 'block' }} role="img" aria-label="Evolução do saldo">
+    <div ref={ref} className="relative h-full w-full">
+      {/* Observação do período: geração vs. burn de caixa (recebimentos − pagamentos do filtro) */}
+      <div
+        className="absolute right-0 top-0 z-10 flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold tnum"
+        style={{ background: gerou ? 'rgba(21,128,90,0.10)' : 'rgba(192,57,43,0.10)', color: gerou ? '#15805A' : '#C0392B' }}
+        title="Resultado de caixa no período filtrado = recebimentos − pagamentos. Positivo = geração de caixa; negativo = consumo (burn)."
+      >
+        <span>{gerou ? '▲ Gerou caixa' : '▼ Burn de caixa'}</span>
+        <span>R$ {fmt0(Math.abs(geracao))}</span>
+      </div>
+
+      <svg
+        ref={svgRef}
+        width={W}
+        height={H}
+        viewBox={`0 0 ${W} ${H}`}
+        style={{ display: 'block' }}
+        role="img"
+        aria-label="Evolução do saldo"
+        onMouseMove={onMove}
+        onMouseLeave={() => setHover(null)}
+      >
         <line x1={padL} y1={zeroY} x2={W - padR} y2={zeroY} stroke="#CBD5E1" strokeWidth={1} strokeDasharray="4 4" />
         <text x={padL} y={zeroY - 5} fontSize={13} fill="#94A3B8">0</text>
         <path d={area} style={{ fill: 'rgb(var(--brand))', fillOpacity: 0.12 }} />
         <polyline points={pts} fill="none" style={{ stroke: 'rgb(var(--brand))' }} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
+        {/* Varetinha (crosshair) no mês sob o mouse */}
+        {hover !== null && (
+          <line x1={xs(hover)} y1={padT} x2={xs(hover)} y2={padT + innerH} stroke="#94A3B8" strokeWidth={1} strokeDasharray="3 3" />
+        )}
         {saldo.map((v, i) => {
           const neg = v < 0
-          const destaque = i === minIdx || i === n - 1
-          // Rótulo em TODOS os meses, sempre dentro da área e separado por mês:
-          // ponto embaixo → rótulo acima; ponto no topo → rótulo abaixo.
-          const nearTop = ys(v) < padT + innerH * 0.2
-          const ly = nearTop ? ys(v) + 15 : ys(v) - 9
-          const anchor = i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'
-          const lx = i === 0 ? xs(i) + 2 : i === n - 1 ? xs(i) - 2 : xs(i)
+          const destaque = i === minIdx || i === n - 1 || i === hover
           return (
             <g key={i}>
-              <circle cx={xs(i)} cy={ys(v)} r={destaque ? 4.5 : 2.8} fill={neg ? SALDO_NEG : SALDO_POS} />
-              <text x={lx} y={ly} fontSize={11} fontWeight={destaque ? 700 : 600} textAnchor={anchor} fill={neg ? SALDO_NEG : destaque ? '#334155' : '#6B7280'}>
-                {fmtCompacto(v)}
-              </text>
-              <text x={xs(i)} y={H - 9} fontSize={13} textAnchor="middle" fill="#64748B">{labels[i]}</text>
+              <circle cx={xs(i)} cy={ys(v)} r={i === hover ? 5.5 : destaque ? 4.5 : 2.8} fill={neg ? SALDO_NEG : SALDO_POS} />
+              <text x={xs(i)} y={H - 9} fontSize={13} textAnchor="middle" fontWeight={i === hover ? 700 : 400} fill={i === hover ? '#334155' : '#64748B'}>{labels[i]}</text>
             </g>
           )
         })}
       </svg>
+
+      {/* Tooltip no hover: mês + valor do saldo */}
+      {hover !== null && (
+        <div
+          className="pointer-events-none absolute z-20 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug shadow-xl"
+          style={{
+            left: xs(hover),
+            top: Math.max(2, ys(saldo[hover]) - 48),
+            transform: hover === 0 ? 'translateX(0)' : hover === n - 1 ? 'translateX(-100%)' : 'translateX(-50%)',
+            background: '#FFF3EA',
+            color: '#8A3F1C',
+            borderColor: 'rgb(var(--brand) / 0.30)',
+          }}
+        >
+          <div className="font-bold">{labels[hover]}</div>
+          <div className="tnum">Saldo: R$ {fmt0(saldo[hover])}</div>
+        </div>
+      )}
     </div>
   )
 }
