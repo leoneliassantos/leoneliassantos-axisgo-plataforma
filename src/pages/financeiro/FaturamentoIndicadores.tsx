@@ -455,8 +455,23 @@ function useMedida() {
   return { ref, ...dim }
 }
 
+// Tooltip flutuante reutilizável dos gráficos (imediato, estilizado).
+type ChartTip = { x: number; y: number; titulo: string; valor: string }
+function TipBox({ x, y, titulo, valor }: ChartTip) {
+  return (
+    <div
+      className="pointer-events-none absolute z-30 -translate-x-1/2 whitespace-nowrap rounded-lg border border-line bg-white px-2.5 py-1.5 text-[11px] leading-snug shadow-xl"
+      style={{ left: x, top: Math.max(2, y - 48) }}
+    >
+      <div className="max-w-[220px] truncate font-bold text-ink">{titulo}</div>
+      <div className="tnum text-muted">{valor}</div>
+    </div>
+  )
+}
+
 function BarrasFaturamento({ serie }: { serie: SerieLocal[] }) {
   const { ref, w: W, h: H } = useMedida()
+  const [tip, setTip] = useState<ChartTip | null>(null)
   const padL = 12, padR = 14, padT = 24, padB = 26
   const innerW = W - padL - padR
   const innerH = H - padT - padB
@@ -468,28 +483,35 @@ function BarrasFaturamento({ serie }: { serie: SerieLocal[] }) {
   const bw = Math.max(2, Math.min(band * 0.62, 46))
   const passo = n > 10 ? Math.ceil(n / 10) : 1
   return (
-    <div ref={ref} className="h-full w-full">
+    <div ref={ref} className="relative h-full w-full">
       {n === 0 ? (
         <div className="flex h-full items-center text-[12px] text-muted">Sem dados no filtro.</div>
       ) : (
-        <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: 'block' }} role="img" aria-label="Evolução do faturamento (barras)">
-          <line x1={padL} y1={baseY} x2={W - padR} y2={baseY} stroke="#E2DACE" strokeWidth={1} />
-          {serie.map((s, i) => {
-            const cx = padL + band * i + band / 2
-            const y = ys(s.valor)
-            const alt = Math.max(0, baseY - y)
-            const mostra = i % passo === 0 || i === n - 1
-            return (
-              <g key={s.mes}>
-                <rect x={cx - bw / 2} y={y} width={bw} height={alt} rx={2} fill={COR_FAT} fillOpacity={0.9}>
-                  <title>{`${s.label}: ${fmtBRL(s.valor)} · ${s.qtd} nota(s)`}</title>
-                </rect>
-                {mostra && s.valor > 0 && <text x={cx} y={y - 5} fontSize={10.5} fontWeight={600} textAnchor="middle" fill="#6B7280">{fmtCompacto(s.valor)}</text>}
-                {mostra && <text x={cx} y={H - 8} fontSize={11} textAnchor="middle" fill="#77706a">{s.label}</text>}
-              </g>
-            )
-          })}
-        </svg>
+        <>
+          <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: 'block' }} role="img" aria-label="Evolução do faturamento (barras)">
+            <line x1={padL} y1={baseY} x2={W - padR} y2={baseY} stroke="#E2DACE" strokeWidth={1} />
+            {serie.map((s, i) => {
+              const cx = padL + band * i + band / 2
+              const y = ys(s.valor)
+              const alt = Math.max(0, baseY - y)
+              const mostra = i % passo === 0 || i === n - 1
+              const ativo = tip?.titulo === s.label
+              return (
+                <g key={s.mes}>
+                  <rect
+                    x={cx - bw / 2} y={y} width={bw} height={alt} rx={2} fill={COR_FAT}
+                    fillOpacity={tip && !ativo ? 0.4 : 0.9} style={{ cursor: 'pointer', transition: 'fill-opacity .1s' }}
+                    onMouseEnter={() => setTip({ x: cx, y, titulo: s.label, valor: `${fmtBRL(s.valor)} · ${s.qtd} nota(s)` })}
+                    onMouseLeave={() => setTip(null)}
+                  />
+                  {mostra && s.valor > 0 && <text x={cx} y={y - 5} fontSize={10.5} fontWeight={600} textAnchor="middle" fill="#6B7280">{fmtCompacto(s.valor)}</text>}
+                  {mostra && <text x={cx} y={H - 8} fontSize={11} textAnchor="middle" fill="#77706a">{s.label}</text>}
+                </g>
+              )
+            })}
+          </svg>
+          {tip && <TipBox {...tip} />}
+        </>
       )}
     </div>
   )
@@ -547,6 +569,7 @@ function WaterfallUnidade({ itens, total }: { itens: Fatia[]; total: number }) {
   const innerW = W - padL - padR
   const innerH = H - padT - padB
   const n = itens.length
+  const [tip, setTip] = useState<ChartTip | null>(null)
   const slots = n + 1 // + barra Total
   const slot = innerW / slots
   const bw = Math.min(48, slot * 0.6)
@@ -564,32 +587,36 @@ function WaterfallUnidade({ itens, total }: { itens: Fatia[]; total: number }) {
   })
 
   return (
-    <div ref={ref} className="h-full w-full">
+    <div ref={ref} className="relative h-full w-full">
       <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: 'block' }} role="img" aria-label="Faturamento por unidade (waterfall)">
         <line x1={padL} y1={baseY} x2={W - padR} y2={baseY} stroke="#E2DACE" strokeWidth={1} />
         {steps.map((s, i) => (
           <g key={s.it.nome}>
             {i < steps.length - 1 && <line x1={s.x + bw} y1={ys(s.topDe)} x2={cx(i + 1) - bw / 2} y2={ys(s.topDe)} stroke="#CFC6B8" strokeWidth={1} strokeDasharray="3 3" />}
-            <rect x={s.x} y={s.yTop} width={bw} height={s.h} rx={2} fill={PAL[i % PAL.length]}>
-              <title>{`${s.it.nome}: ${fmtBRL(s.it.valor)} (${total ? pct1((s.it.valor / total) * 100) : '—'})`}</title>
-            </rect>
+            <rect
+              x={s.x} y={s.yTop} width={bw} height={s.h} rx={2} fill={PAL[i % PAL.length]} style={{ cursor: 'pointer' }}
+              onMouseEnter={() => setTip({ x: cx(i), y: s.yTop, titulo: s.it.nome, valor: `${fmtBRL(s.it.valor)} (${total ? pct1((s.it.valor / total) * 100) : '—'})` })}
+              onMouseLeave={() => setTip(null)}
+            />
             <text x={cx(i)} y={s.yTop - 4} fontSize={10.5} fontWeight={600} textAnchor="middle" fill="#6B7280">{fmtCompacto(s.it.valor)}</text>
             {!ESCOPO_MODE && <text x={cx(i)} y={H - 9} fontSize={10} textAnchor="middle" fill="#77706a">{short(s.it.nome, Math.max(6, Math.floor(slot / 6)))}</text>}
           </g>
         ))}
         {/* barra Total */}
-        <rect x={cx(n) - bw / 2} y={ys(total)} width={bw} height={baseY - ys(total)} rx={2} fill={COR_TOTAL}>
-          <title>{`Total: ${fmtBRL(total)}`}</title>
-        </rect>
+        <rect x={cx(n) - bw / 2} y={ys(total)} width={bw} height={baseY - ys(total)} rx={2} fill={COR_TOTAL} style={{ cursor: 'pointer' }}
+          onMouseEnter={() => setTip({ x: cx(n), y: ys(total), titulo: 'Total', valor: fmtBRL(total) })}
+          onMouseLeave={() => setTip(null)} />
         <text x={cx(n)} y={ys(total) - 4} fontSize={10.5} fontWeight={700} textAnchor="middle" fill={COR_TOTAL}>{fmtCompacto(total)}</text>
         <text x={cx(n)} y={H - 9} fontSize={10} fontWeight={700} textAnchor="middle" fill="#6B7280">Total</text>
       </svg>
+      {tip && <TipBox {...tip} />}
     </div>
   )
 }
 
 /* ============ Concentração por cliente (donut) ============ */
 function DonutClientes({ itens, total }: { itens: Fatia[]; total: number }) {
+  const [hov, setHov] = useState<number | null>(null)
   if (!itens.length || total <= 0) return <div className="flex h-full items-center text-[12px] text-muted">Sem dados no filtro.</div>
   const size = 132, stroke = 26
   const r = (size - stroke) / 2
@@ -599,28 +626,47 @@ function DonutClientes({ itens, total }: { itens: Fatia[]; total: number }) {
   const segs = itens.map((it, i) => {
     const len = (it.valor / total) * C
     const el = (
-      <circle key={it.nome} cx={c} cy={c} r={r} fill="none" stroke={PAL[i % PAL.length]} strokeWidth={stroke} strokeDasharray={`${len} ${C - len}`} strokeDashoffset={-off} transform={`rotate(-90 ${c} ${c})`}>
-        <title>{`${it.nome}: ${fmtBRL(it.valor)} (${pct1((it.valor / total) * 100)})`}</title>
-      </circle>
+      <circle
+        key={it.nome} cx={c} cy={c} r={r} fill="none" stroke={PAL[i % PAL.length]} strokeWidth={stroke}
+        strokeDasharray={`${len} ${C - len}`} strokeDashoffset={-off} transform={`rotate(-90 ${c} ${c})`}
+        style={{ cursor: 'pointer', transition: 'opacity .1s', opacity: hov === null || hov === i ? 1 : 0.4 }}
+        onMouseEnter={() => setHov(i)} onMouseLeave={() => setHov(null)}
+      />
     )
     off += len
     return el
   })
+  const foco = hov !== null ? itens[hov] : null
   return (
     <div className="flex h-full flex-col items-center gap-2">
       <div className="flex-none" style={{ height: 'min(50%, 200px)', aspectRatio: '1 / 1' }}>
         <svg viewBox={`0 0 ${size} ${size}`} width="100%" height="100%">
           {segs}
-          <text x={c} y={c - 3} textAnchor="middle" fontSize={11} fill="#64748B">Total</text>
-          <text x={c} y={c + 13} textAnchor="middle" fontSize={15} fontWeight={700} fill={COR_TOTAL}>{fmtCompacto(total)}</text>
+          {foco ? (
+            <>
+              <text x={c} y={c - 10} textAnchor="middle" fontSize={8} fill="#64748B">{foco.nome.length > 16 ? `${foco.nome.slice(0, 15)}…` : foco.nome}</text>
+              <text x={c} y={c + 3} textAnchor="middle" fontSize={13} fontWeight={700} fill={COR_TOTAL}>{fmtCompacto(foco.valor)}</text>
+              <text x={c} y={c + 14} textAnchor="middle" fontSize={8.5} fill="#94A3B8">{pct1((foco.valor / total) * 100)}</text>
+            </>
+          ) : (
+            <>
+              <text x={c} y={c - 3} textAnchor="middle" fontSize={11} fill="#64748B">Total</text>
+              <text x={c} y={c + 13} textAnchor="middle" fontSize={15} fontWeight={700} fill={COR_TOTAL}>{fmtCompacto(total)}</text>
+            </>
+          )}
         </svg>
       </div>
       <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
         {itens.map((it, i) => (
-          <div key={it.nome} className="flex min-h-0 flex-1 items-center gap-1.5 text-[11px]">
+          <div
+            key={it.nome} className="flex min-h-0 flex-1 items-center gap-1.5 text-[11px]"
+            style={{ opacity: hov === null || hov === i ? 1 : 0.5 }}
+            onMouseEnter={() => setHov(i)} onMouseLeave={() => setHov(null)}
+          >
             <span className="inline-block h-2.5 w-2.5 flex-none rounded-sm" style={{ background: PAL[i % PAL.length] }} />
             <span className="min-w-0 flex-1 truncate text-ink" title={it.nome}>{it.nome}</span>
-            <span className="flex-none font-semibold tnum text-ink">{pct1((it.valor / total) * 100)}</span>
+            <span className="flex-none tnum text-muted">{fmtCompacto(it.valor)}</span>
+            <span className="w-9 flex-none text-right font-semibold tnum text-ink">{pct1((it.valor / total) * 100)}</span>
           </div>
         ))}
       </div>
