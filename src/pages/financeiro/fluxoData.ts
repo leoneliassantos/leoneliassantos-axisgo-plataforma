@@ -132,7 +132,96 @@ export function topDescricoes(bagD: Record<string, Record<string, number[]>>, n:
     .slice(0, n)
 }
 
+/* --------------------------- leitura de planilha --------------------------- */
+function excelDateToISO(v: unknown): string {
+  if (v instanceof Date && !isNaN(v.getTime())) {
+    return `${v.getFullYear()}-${`0${v.getMonth() + 1}`.slice(-2)}-${`0${v.getDate()}`.slice(-2)}`
+  }
+  if (typeof v === 'number') {
+    const d = new Date(Math.round((v - 25569) * 86400 * 1000))
+    return `${d.getUTCFullYear()}-${`0${d.getUTCMonth() + 1}`.slice(-2)}-${`0${d.getUTCDate()}`.slice(-2)}`
+  }
+  const s = (v ?? '').toString().trim()
+  let m = s.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$/) // dd/mm/yyyy
+  if (m) {
+    const y = m[3].length === 2 ? `20${m[3]}` : m[3]
+    return `${y}-${`0${m[2]}`.slice(-2)}-${`0${m[1]}`.slice(-2)}`
+  }
+  m = s.match(/^(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})/) // yyyy-mm-dd
+  if (m) return `${m[1]}-${`0${m[2]}`.slice(-2)}-${`0${m[3]}`.slice(-2)}`
+  return ''
+}
+const normHeader = (h: unknown) => (h ?? '').toString().toUpperCase().replace(/\s+/g, ' ').trim()
+
+/** Lê uma planilha de Fluxo de Caixa (colunas TIPO, DESCRIÇÃO, CATEGORIA, VALOR, DATA)
+ *  e devolve os lançamentos. Usado tanto pela base real quanto pela orçada. */
+export async function parseFluxoXlsx(file: File): Promise<{ rows: Lancamento[]; ignoradas: number }> {
+  const XLSX = await import('xlsx')
+  const buf = await file.arrayBuffer()
+  const wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellDates: true })
+  const ws = wb.Sheets[wb.SheetNames[0]]
+  const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: '' })
+  if (!aoa.length) throw new Error('planilha vazia')
+
+  let hi = -1
+  let map: Record<string, number> = {}
+  for (let i = 0; i < Math.min(aoa.length, 10); i++) {
+    const hs = (aoa[i] as unknown[]).map(normHeader)
+    const t = hs.indexOf('TIPO')
+    let dsc = hs.indexOf('DESCRIÇÃO')
+    if (dsc < 0) dsc = hs.indexOf('DESCRICAO')
+    const c = hs.indexOf('CATEGORIA')
+    const v = hs.indexOf('VALOR')
+    const dt = hs.indexOf('DATA')
+    if (t >= 0 && v >= 0 && dt >= 0) { hi = i; map = { tipo: t, desc: dsc, cat: c, valor: v, data: dt }; break }
+  }
+  if (hi < 0) throw new Error('não encontrei as colunas TIPO / VALOR / DATA. Confira o cabeçalho da planilha.')
+
+  const rows: Lancamento[] = []
+  let ignoradas = 0
+  for (let r = hi + 1; r < aoa.length; r++) {
+    const row = aoa[r] as unknown[]
+    if (!row) continue
+    const tipo = normTipo(row[map.tipo]) as 'ENTRADA' | 'SAÍDA'
+    const data = excelDateToISO(row[map.data])
+    const valorCell = row[map.valor]
+    const valor = typeof valorCell === 'number' ? valorCell : parseBRNumber(valorCell as string)
+    if ((tipo !== 'ENTRADA' && tipo !== 'SAÍDA') || !data) {
+      if (row[map.tipo] || row[map.valor] || row[map.data]) ignoradas++
+      continue
+    }
+    rows.push({
+      tipo,
+      desc: (map.desc >= 0 ? (row[map.desc] ?? '') : '').toString().trim(),
+      cat: (map.cat >= 0 ? (row[map.cat] ?? '') : '').toString().trim(),
+      valor,
+      data,
+    })
+  }
+  if (!rows.length) throw new Error('nenhum lançamento válido encontrado na planilha.')
+  return { rows, ignoradas }
+}
+
 /* --------------------------- carga do Supabase --------------------------- */
+/** Base ORÇADA (previsto) — mesma estrutura da base real, tabela fluxo_caixa_orcado.
+ *  Usada no comparativo Real × Orçado. Só lida quando o módulo está habilitado. */
+export async function loadFluxoOrcado(
+  supabase: SupabaseClient,
+): Promise<{ rows: Lancamento[]; error?: string }> {
+  const lanc = await fetchAllRows((from, to) =>
+    supabase.from('fluxo_caixa_orcado').select('tipo, descricao, categoria, valor, data').order('data').order('id').range(from, to),
+  )
+  if (lanc.error) return { rows: [], error: lanc.error.message }
+  const rows: Lancamento[] = (lanc.data ?? []).map((r) => ({
+    tipo: normTipo(r.tipo) as 'ENTRADA' | 'SAÍDA',
+    desc: (r.descricao ?? '').toString(),
+    cat: (r.categoria ?? '').toString(),
+    valor: Number(r.valor) || 0,
+    data: (r.data ?? '').toString().slice(0, 10),
+  }))
+  return { rows }
+}
+
 export async function loadFluxo(
   supabase: SupabaseClient,
 ): Promise<{ rows: Lancamento[]; saldoInicial: number; error?: string }> {
