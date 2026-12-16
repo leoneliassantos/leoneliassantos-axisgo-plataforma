@@ -4,7 +4,7 @@ import { useAuth } from '../../auth/AuthContext'
 import { ModuloTopo } from '../../components/ModuloTopo'
 import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
 import { AcoesModulo } from '../../components/BarraModulo'
-import { MESES, build, loadFluxo, loadFluxoOrcado, parseFluxoXlsx, type Lancamento, type Pivot } from './fluxoData'
+import { MESES, z12, build, loadFluxo, loadFluxoOrcado, parseFluxoXlsx, type Lancamento, type Pivot } from './fluxoData'
 
 /* ================================================================== *
  *  Fluxo de Caixa — Real × Orçado (previsto)
@@ -19,6 +19,7 @@ const sum = (a: number[]) => a.reduce((s, x) => s + x, 0)
 
 type Linha = { cat: string; real: number; orc: number; dif: number; pct: number | null }
 type Secao = { linhas: Linha[]; totR: number; totO: number; dif: number }
+type MesComp = { mes: number; recR: number; recO: number; pagR: number; pagO: number; resR: number; resO: number }
 
 export function RealOrcado() {
   const { user, mode } = useAuth()
@@ -69,7 +70,19 @@ export function RealOrcado() {
     }
     const ent = secao(pReal.ent, pOrc.ent)
     const sai = secao(pReal.sai, pOrc.sai)
-    return { ent, sai, resReal: ent.totR - sai.totR, resOrc: ent.totO - sai.totO }
+
+    // Comparativo MÊS A MÊS (uma linha por mês do período)
+    const monthSum = (bag: Record<string, number[]>) => {
+      const t = z12()
+      for (const c of Object.keys(bag)) for (let i = 0; i < 12; i++) t[i] += bag[c][i]
+      return t
+    }
+    const recR = monthSum(pReal.ent), recO = monthSum(pOrc.ent), pagR = monthSum(pReal.sai), pagO = monthSum(pOrc.sai)
+    const mensal: MesComp[] = []
+    for (let i = de; i <= ate; i++) {
+      mensal.push({ mes: i, recR: recR[i], recO: recO[i], pagR: pagR[i], pagO: pagO[i], resR: recR[i] - pagR[i], resO: recO[i] - pagO[i] })
+    }
+    return { ent, sai, resReal: ent.totR - sai.totR, resOrc: ent.totO - sai.totO, mensal }
   }, [pReal, pOrc, mesDe, mesAte])
 
   async function handleFile(file: File) {
@@ -156,8 +169,9 @@ export function RealOrcado() {
         <Aviso titulo="A base orçada ainda não foi carregada." sub={isAdmin ? 'Clique em Opções → “Atualizar base orçada” e envie a planilha do previsto.' : 'Assim que um administrador enviar a base orçada, o comparativo aparecerá aqui.'} />
       ) : (
         <div className="flex flex-col gap-3">
-          <TabelaComp titulo="(+) Recebimentos" secao={comp.ent} maiorEhBom />
-          <TabelaComp titulo="(−) Pagamentos" secao={comp.sai} maiorEhBom={false} />
+          {comp.mensal.length >= 2 && <TabelaMensal meses={comp.mensal} />}
+          <TabelaComp titulo={`(+) Recebimentos por categoria${comp.mensal.length >= 2 ? ' · total do período' : ''}`} secao={comp.ent} maiorEhBom />
+          <TabelaComp titulo={`(−) Pagamentos por categoria${comp.mensal.length >= 2 ? ' · total do período' : ''}`} secao={comp.sai} maiorEhBom={false} />
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted">
             <span className="rounded-full border border-line bg-surface px-2.5 py-1 font-medium">Variação = Realizado − Orçado</span>
             <span className="rounded-full border border-line bg-surface px-2.5 py-1 font-medium">Resultado: Real R$ {fmt(comp.resReal)} · Orçado R$ {fmt(comp.resOrc)} · Variação {fmtSign(resDif)}</span>
@@ -190,6 +204,63 @@ function KpiComp({ lbl, real, orc, maiorEhBom }: { lbl: string; real: number; or
       <div className="flex-none text-right">
         <div className="text-[13px] font-bold tnum" style={{ color: cor }}>{fmtSign(dif)}</div>
         <div className="text-[10px] tnum" style={{ color: cor }}>{pct === null ? '' : `${pct > 0 ? '+' : ''}${pct.toFixed(0)}%`}</div>
+      </div>
+    </div>
+  )
+}
+
+function TabelaMensal({ meses }: { meses: MesComp[] }) {
+  const tot = meses.reduce(
+    (a, m) => ({ recR: a.recR + m.recR, recO: a.recO + m.recO, pagR: a.pagR + m.pagR, pagO: a.pagO + m.pagO, resR: a.resR + m.resR, resO: a.resO + m.resO }),
+    { recR: 0, recO: 0, pagR: 0, pagO: 0, resR: 0, resO: 0 },
+  )
+  const Cel = ({ real, orc, bom }: { real: number; orc: number; bom: boolean }) => {
+    const dif = real - orc
+    return (
+      <>
+        <td className="px-2.5 py-1.5 text-right tnum text-ink">{fmt(real)}</td>
+        <td className="px-2.5 py-1.5 text-right tnum text-muted">{fmt(orc)}</td>
+        <td className="px-2.5 py-1.5 text-right font-semibold tnum" style={{ color: corDif(dif, bom) }}>{fmtSign(dif)}</td>
+      </>
+    )
+  }
+  return (
+    <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+      <div className="border-b border-line px-4 py-2">
+        <h3 className="text-[13px] font-bold text-ink">Comparativo mês a mês</h3>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[12.5px]">
+          <thead>
+            <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
+              <th className="px-4 py-1.5 text-left font-semibold" rowSpan={2}>Mês</th>
+              <th className="border-l border-line px-2.5 py-1 text-center font-semibold" colSpan={3}>Recebimentos</th>
+              <th className="border-l border-line px-2.5 py-1 text-center font-semibold" colSpan={3}>Pagamentos</th>
+              <th className="border-l border-line px-2.5 py-1 text-center font-semibold" colSpan={3}>Resultado</th>
+            </tr>
+            <tr className="border-b border-line text-[10px] uppercase tracking-wide text-muted">
+              {['Real', 'Orç', 'Var', 'Real', 'Orç', 'Var', 'Real', 'Orç', 'Var'].map((h, i) => (
+                <th key={i} className={`px-2.5 py-1 text-right font-semibold ${i % 3 === 0 ? 'border-l border-line' : ''}`}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {meses.map((m) => (
+              <tr key={m.mes} className="border-b border-line/60 hover:bg-paper">
+                <td className="px-4 py-1.5 font-semibold text-ink">{MESES[m.mes]}</td>
+                <Cel real={m.recR} orc={m.recO} bom />
+                <Cel real={m.pagR} orc={m.pagO} bom={false} />
+                <Cel real={m.resR} orc={m.resO} bom />
+              </tr>
+            ))}
+            <tr className="bg-paper font-bold text-ink">
+              <td className="px-4 py-2">TOTAL</td>
+              <Cel real={tot.recR} orc={tot.recO} bom />
+              <Cel real={tot.pagR} orc={tot.pagO} bom={false} />
+              <Cel real={tot.resR} orc={tot.resO} bom />
+            </tr>
+          </tbody>
+        </table>
       </div>
     </div>
   )
