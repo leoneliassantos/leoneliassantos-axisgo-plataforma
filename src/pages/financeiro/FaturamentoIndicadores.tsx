@@ -574,7 +574,7 @@ function WaterfallUnidade({ itens, total }: { itens: Fatia[]; total: number }) {
               <title>{`${s.it.nome}: ${fmtBRL(s.it.valor)} (${total ? pct1((s.it.valor / total) * 100) : '—'})`}</title>
             </rect>
             <text x={cx(i)} y={s.yTop - 4} fontSize={10.5} fontWeight={600} textAnchor="middle" fill="#6B7280">{fmtCompacto(s.it.valor)}</text>
-            <text x={cx(i)} y={H - 9} fontSize={10} textAnchor="middle" fill="#77706a">{short(s.it.nome, Math.max(6, Math.floor(slot / 6)))}</text>
+            {!ESCOPO_MODE && <text x={cx(i)} y={H - 9} fontSize={10} textAnchor="middle" fill="#77706a">{short(s.it.nome, Math.max(6, Math.floor(slot / 6)))}</text>}
           </g>
         ))}
         {/* barra Total */}
