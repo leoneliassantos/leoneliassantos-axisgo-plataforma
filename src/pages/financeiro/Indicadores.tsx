@@ -533,14 +533,22 @@ function AreaSaldo({ saldo, labels, minIdx, saldoIni }: { saldo: number[]; label
   const gerou = variacao >= 0
   return (
     <div ref={ref} className="relative h-full w-full">
-      {/* Burn/geração do período: saldo inicial do período × saldo final do período (filtro) */}
-      <div
-        className="absolute right-0 top-0 z-10 flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold tnum"
-        style={{ background: gerou ? 'rgba(21,128,90,0.10)' : 'rgba(192,57,43,0.10)', color: gerou ? '#15805A' : '#C0392B' }}
-        title={`Variação do caixa no período = saldo final − saldo inicial.\nSaldo inicial do período: R$ ${fmt0(saldoIni)}\nSaldo final do período: R$ ${fmt0(saldoFim)}\n${gerou ? 'Gerou caixa' : 'Burn (queima)'}: R$ ${fmt0(Math.abs(variacao))}`}
-      >
-        <span>{gerou ? '▲ Gerou caixa' : '▼ Burn de caixa'}</span>
-        <span>R$ {fmt0(Math.abs(variacao))}</span>
+      {/* Período: saldo inicial × saldo final → geração/burn de caixa (recalcula pelo filtro) */}
+      <div className="absolute right-0 top-0 z-10 flex flex-col items-end gap-0.5">
+        <div className="rounded bg-surface/80 px-1.5 py-[1px] text-[10px] font-medium leading-tight text-muted tnum">
+          Saldo inicial: R$ {fmt0(saldoIni)}
+        </div>
+        <div className="rounded bg-surface/80 px-1.5 py-[1px] text-[10px] font-semibold leading-tight text-ink tnum">
+          Saldo final: R$ {fmt0(saldoFim)}
+        </div>
+        <div
+          className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold tnum"
+          style={{ background: gerou ? 'rgba(21,128,90,0.10)' : 'rgba(192,57,43,0.10)', color: gerou ? '#15805A' : '#C0392B' }}
+          title={`Variação do caixa no período = saldo final − saldo inicial.\nSaldo inicial do período: R$ ${fmt0(saldoIni)}\nSaldo final do período: R$ ${fmt0(saldoFim)}\n${gerou ? 'Gerou caixa' : 'Burn (queima)'}: R$ ${fmt0(Math.abs(variacao))}`}
+        >
+          <span>{gerou ? '▲ Gerou caixa' : '▼ Burn de caixa'}</span>
+          <span>R$ {fmt0(Math.abs(variacao))}</span>
+        </div>
       </div>
 
       <svg
