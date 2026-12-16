@@ -630,12 +630,14 @@ function BarrasMensais({ receb, pag, labels }: { receb: number[]; pag: number[];
 const PAL_DESP = PAL_QUENTE
 
 function DonutDespesas({ itens, total }: { itens: { nome: string; valor: number }[]; total: number }) {
+  const [hov, setHov] = useState<number | null>(null)
   if (!itens.length || total <= 0) return <div className="flex h-full items-center text-[12px] text-muted">Sem dados no filtro.</div>
   const size = 132
   const stroke = 26
   const r = (size - stroke) / 2
   const c = size / 2
   const C = 2 * Math.PI * r
+  const pct = (v: number) => Math.round((v / total) * 100)
   let off = 0
   const segs = itens.map((it, i) => {
     const len = (it.valor / total) * C
@@ -651,26 +653,50 @@ function DonutDespesas({ itens, total }: { itens: { nome: string; valor: number 
         strokeDasharray={`${len} ${C - len}`}
         strokeDashoffset={-off}
         transform={`rotate(-90 ${c} ${c})`}
-      />
+        style={{ cursor: 'pointer', transition: 'opacity .12s', opacity: hov === null || hov === i ? 1 : 0.45 }}
+        onMouseEnter={() => setHov(i)}
+        onMouseLeave={() => setHov(null)}
+      >
+        <title>{`${it.nome}: R$ ${fmt0(it.valor)} (${pct(it.valor)}%)`}</title>
+      </circle>
     )
     off += len
     return el
   })
+  const foco = hov !== null ? itens[hov] : null
   return (
     <div className="flex h-full flex-col items-center gap-2">
       <div className="flex-none" style={{ height: 'min(56%, 220px)', aspectRatio: '1 / 1' }}>
         <svg viewBox={`0 0 ${size} ${size}`} width="100%" height="100%">
           {segs}
-          <text x={c} y={c - 3} textAnchor="middle" fontSize={11} fill="#64748B">Despesas</text>
-          <text x={c} y={c + 13} textAnchor="middle" fontSize={15} fontWeight={700} fill="#B0451F">{fmtCompacto(total)}</text>
+          {foco ? (
+            <>
+              <text x={c} y={c - 11} textAnchor="middle" fontSize={8.5} fill="#64748B">{foco.nome.length > 17 ? `${foco.nome.slice(0, 16)}…` : foco.nome}</text>
+              <text x={c} y={c + 3} textAnchor="middle" fontSize={14} fontWeight={700} fill="#334155">R$ {fmtCompacto(foco.valor)}</text>
+              <text x={c} y={c + 15} textAnchor="middle" fontSize={9} fill="#94A3B8">{pct(foco.valor)}% do total</text>
+            </>
+          ) : (
+            <>
+              <text x={c} y={c - 3} textAnchor="middle" fontSize={11} fill="#64748B">Despesas</text>
+              <text x={c} y={c + 13} textAnchor="middle" fontSize={15} fontWeight={700} fill="#334155">{fmtCompacto(total)}</text>
+            </>
+          )}
         </svg>
       </div>
       <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
         {itens.map((it, i) => (
-          <div key={it.nome} className="flex min-h-0 flex-1 items-center gap-1.5 text-[11px]">
+          <div
+            key={it.nome}
+            className="flex min-h-0 flex-1 items-center gap-1.5 text-[11px]"
+            style={{ opacity: hov === null || hov === i ? 1 : 0.5 }}
+            onMouseEnter={() => setHov(i)}
+            onMouseLeave={() => setHov(null)}
+            title={`${it.nome}: R$ ${fmt0(it.valor)} (${pct(it.valor)}%)`}
+          >
             <span className="inline-block h-2.5 w-2.5 flex-none rounded-sm" style={{ background: PAL_DESP[i % PAL_DESP.length] }} />
-            <span className="min-w-0 flex-1 truncate text-ink" title={it.nome}>{it.nome}</span>
-            <span className="flex-none font-semibold tnum text-ink">{Math.round((it.valor / total) * 100)}%</span>
+            <span className="min-w-0 flex-1 truncate text-ink">{it.nome}</span>
+            <span className="flex-none tnum text-muted">R$ {fmtCompacto(it.valor)}</span>
+            <span className="w-8 flex-none text-right font-semibold tnum text-ink">{pct(it.valor)}%</span>
           </div>
         ))}
       </div>
