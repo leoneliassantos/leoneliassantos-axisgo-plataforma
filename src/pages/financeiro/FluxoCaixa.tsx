@@ -10,6 +10,8 @@ import { resolveColor } from '../../lib/chartPalette'
 
 const COR_POS = resolveColor('VITE_CHART_POSITIVO', '#15805A')
 const COR_NEG = resolveColor('VITE_CHART_NEGATIVO', '#C0392B')
+// Tabela com acento da marca (remove o laranja dos grupos). Opt-in por cliente: VITE_FC_TABLE_BRAND=1
+const TABELA_MARCA = (import.meta.env.VITE_FC_TABLE_BRAND as string | undefined)?.trim() === '1'
 
 /* ================================================================== *
  *  Fluxo de Caixa — módulo do Financeiro
@@ -444,7 +446,7 @@ export function FluxoCaixa() {
 
   return (
     <div
-      className="fcx flex flex-col gap-3"
+      className={`fcx${TABELA_MARCA ? ' fcx-marca' : ''} flex flex-col gap-3`}
       style={{ width: '100%' }}
     >
       <ScopedStyle />
@@ -746,6 +748,11 @@ function ScopedStyle() {
 .fcx tr.total-receb td.rowlabel{background:#EAF6F0}
 .fcx tr.total-pag td.rowlabel{background:#FBECE9}
 .fcx tr.grupo td.rowlabel{background:#FFF1E8}
+/* Variante com acento da marca (opt-in): grupos tingidos pela cor do cliente, sem laranja */
+.fcx.fcx-marca tr.grupo td{background:color-mix(in srgb, rgb(var(--brand)) 8%, white);color:#122238;border-top:1px solid color-mix(in srgb, rgb(var(--brand)) 22%, #DBE4EF);border-bottom:1px solid color-mix(in srgb, rgb(var(--brand)) 22%, #DBE4EF)}
+.fcx.fcx-marca tr.grupo:hover td{background:color-mix(in srgb, rgb(var(--brand)) 14%, white)}
+.fcx.fcx-marca tr.grupo td.rowlabel{background:color-mix(in srgb, rgb(var(--brand)) 13%, white)}
+.fcx.fcx-marca tr.grupo td.rowlabel .caret{color:rgb(var(--brand))}
 .fcx tr.saldo-caixa td.rowlabel{background:#0B2545;color:#fff}
 .fcx .periodo-sel{font:inherit;font-size:12px;font-weight:700;color:#1F2937;background:#fff;border:1px solid #DBE4EF;border-radius:7px;padding:4px 6px;cursor:pointer}
 .fcx .periodo-sel:focus{outline:2px solid #122238;border-color:#122238}
