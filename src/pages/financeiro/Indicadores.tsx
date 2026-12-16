@@ -149,6 +149,7 @@ export function Indicadores() {
       receb, pag, saldo, labels, compRec, compDesp,
       topCli: tops(pivot.entD, recSel), topPag: tops(pivot.saiD, despSel),
       totR, totP, minSaldo, minIdx, queimaMedia, runway, saldoFinal: saldo.length ? saldo[saldo.length - 1] : saldoInicial,
+      saldoInicialPeriodo: saldoAtual,
       anos: pivot.years.join(' / '),
     }
   }, [pivot, catsRec, catsDesp, selRec, selDesp, mesDe, mesAte, saldoInicial])
@@ -234,7 +235,7 @@ export function Indicadores() {
       {/* Grid de gráficos — 2 linhas que preenchem a altura */}
       <div className="grid min-h-0 flex-1 grid-cols-12 grid-rows-2 gap-2">
         <Tile className="col-span-12 lg:col-span-5 lg:row-span-2" titulo="Evolução do Saldo de Caixa" tip="Trajetória do saldo de caixa mês a mês. Passe o mouse para ver o valor de cada mês. A linha tracejada marca o zero; pontos em tom queimado indicam saldo negativo." onDetalhes={() => setDetalhe(detalheSaldo())}>
-          <AreaSaldo saldo={m.saldo} labels={m.labels} minIdx={m.minIdx} geracao={m.totR - m.totP} />
+          <AreaSaldo saldo={m.saldo} labels={m.labels} minIdx={m.minIdx} saldoIni={m.saldoInicialPeriodo} />
         </Tile>
         <Tile className="col-span-12 lg:col-span-4" titulo="Recebimentos × Pagamentos" tip="Compara, mês a mês, o total de entradas (laranja) e saídas (salmão) de caixa." onDetalhes={() => setDetalhe(detalheRecebPag())}>
           <BarrasMensais receb={m.receb} pag={m.pag} labels={m.labels} />
@@ -484,7 +485,7 @@ function KpiTexto({ lbl, valor, foot, tip }: { lbl: string; valor: string; foot:
 }
 
 /* ---------------------------- gráficos --------------------------- */
-function AreaSaldo({ saldo, labels, minIdx, geracao }: { saldo: number[]; labels: string[]; minIdx: number; geracao: number }) {
+function AreaSaldo({ saldo, labels, minIdx, saldoIni }: { saldo: number[]; labels: string[]; minIdx: number; saldoIni: number }) {
   // Mede o próprio quadro para preencher 100% (ao ganhar altura, o gráfico cresce de verdade).
   const ref = useRef<HTMLDivElement>(null)
   const svgRef = useRef<SVGSVGElement>(null)
@@ -525,17 +526,21 @@ function AreaSaldo({ saldo, labels, minIdx, geracao }: { saldo: number[]; labels
     setHover(i)
   }
 
-  const gerou = geracao >= 0
+  // Variação do caixa no período = saldo final − saldo inicial do período.
+  // Positivo = gerou caixa; negativo = queimou (burn). Magnitude do burn = inicial − final.
+  const saldoFim = saldo.length ? saldo[saldo.length - 1] : saldoIni
+  const variacao = saldoFim - saldoIni
+  const gerou = variacao >= 0
   return (
     <div ref={ref} className="relative h-full w-full">
-      {/* Observação do período: geração vs. burn de caixa (recebimentos − pagamentos do filtro) */}
+      {/* Burn/geração do período: saldo inicial do período × saldo final do período (filtro) */}
       <div
         className="absolute right-0 top-0 z-10 flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold tnum"
         style={{ background: gerou ? 'rgba(21,128,90,0.10)' : 'rgba(192,57,43,0.10)', color: gerou ? '#15805A' : '#C0392B' }}
-        title="Resultado de caixa no período filtrado = recebimentos − pagamentos. Positivo = geração de caixa; negativo = consumo (burn)."
+        title={`Variação do caixa no período = saldo final − saldo inicial.\nSaldo inicial do período: R$ ${fmt0(saldoIni)}\nSaldo final do período: R$ ${fmt0(saldoFim)}\n${gerou ? 'Gerou caixa' : 'Burn (queima)'}: R$ ${fmt0(Math.abs(variacao))}`}
       >
         <span>{gerou ? '▲ Gerou caixa' : '▼ Burn de caixa'}</span>
-        <span>R$ {fmt0(Math.abs(geracao))}</span>
+        <span>R$ {fmt0(Math.abs(variacao))}</span>
       </div>
 
       <svg
