@@ -168,7 +168,7 @@ export function RealOrcado() {
       ) : semOrcado ? (
         <Aviso titulo="A base orçada ainda não foi carregada." sub={isAdmin ? 'Clique em Opções → “Atualizar base orçada” e envie a planilha do previsto.' : 'Assim que um administrador enviar a base orçada, o comparativo aparecerá aqui.'} />
       ) : (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-4">
           {comp.mensal.length >= 2 && <TabelaMensal meses={comp.mensal} />}
           <TabelaComp titulo={`(+) Recebimentos por categoria${comp.mensal.length >= 2 ? ' · total do período' : ''}`} secao={comp.ent} maiorEhBom />
           <TabelaComp titulo={`(−) Pagamentos por categoria${comp.mensal.length >= 2 ? ' · total do período' : ''}`} secao={comp.sai} maiorEhBom={false} />
@@ -218,29 +218,30 @@ function TabelaMensal({ meses }: { meses: MesComp[] }) {
     const dif = real - orc
     return (
       <>
-        <td className="px-2.5 py-1.5 text-right tnum text-ink">{fmt(real)}</td>
+        <td className="border-l-2 border-line px-2.5 py-1.5 text-right tnum text-ink">{fmt(real)}</td>
         <td className="px-2.5 py-1.5 text-right tnum text-muted">{fmt(orc)}</td>
         <td className="px-2.5 py-1.5 text-right font-semibold tnum" style={{ color: corDif(dif, bom) }}>{fmtSign(dif)}</td>
       </>
     )
   }
   return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
-      <div className="border-b border-line px-4 py-2">
-        <h3 className="text-[13px] font-bold text-ink">Comparativo mês a mês</h3>
+    <div className="overflow-hidden rounded-2xl border-2 border-line bg-surface shadow-card">
+      <div className="flex items-center gap-2 border-b-2 border-line bg-paper px-4 py-3">
+        <span className="h-4 w-1.5 rounded-full" style={{ background: 'rgb(var(--brand))' }} />
+        <h3 className="text-[15px] font-extrabold tracking-tight text-ink">Comparativo mês a mês</h3>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-[12.5px]">
           <thead>
-            <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
-              <th className="px-4 py-1.5 text-left font-semibold" rowSpan={2}>Mês</th>
-              <th className="border-l border-line px-2.5 py-1 text-center font-semibold" colSpan={3}>Recebimentos</th>
-              <th className="border-l border-line px-2.5 py-1 text-center font-semibold" colSpan={3}>Pagamentos</th>
-              <th className="border-l border-line px-2.5 py-1 text-center font-semibold" colSpan={3}>Resultado</th>
+            <tr className="border-b border-line bg-paper text-[11px] uppercase tracking-wide text-ink">
+              <th className="px-4 py-1.5 text-left font-extrabold" rowSpan={2}>Mês</th>
+              <th className="border-l-2 border-line px-2.5 py-1.5 text-center font-extrabold" colSpan={3}>Recebimentos</th>
+              <th className="border-l-2 border-line px-2.5 py-1.5 text-center font-extrabold" colSpan={3}>Pagamentos</th>
+              <th className="border-l-2 border-line px-2.5 py-1.5 text-center font-extrabold" colSpan={3}>Resultado</th>
             </tr>
-            <tr className="border-b border-line text-[10px] uppercase tracking-wide text-muted">
+            <tr className="border-b-2 border-line text-[10px] uppercase tracking-wide text-muted">
               {['Real', 'Orç', 'Var', 'Real', 'Orç', 'Var', 'Real', 'Orç', 'Var'].map((h, i) => (
-                <th key={i} className={`px-2.5 py-1 text-right font-semibold ${i % 3 === 0 ? 'border-l border-line' : ''}`}>{h}</th>
+                <th key={i} className={`px-2.5 py-1 text-right font-semibold ${i % 3 === 0 ? 'border-l-2 border-line' : ''}`}>{h}</th>
               ))}
             </tr>
           </thead>
@@ -268,10 +269,13 @@ function TabelaMensal({ meses }: { meses: MesComp[] }) {
 
 function TabelaComp({ titulo, secao, maiorEhBom }: { titulo: string; secao: Secao; maiorEhBom: boolean }) {
   return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
-      <div className="flex items-center justify-between border-b border-line px-4 py-2">
-        <h3 className="text-[13px] font-bold text-ink">{titulo}</h3>
-        <span className="text-[11px] font-semibold tnum" style={{ color: corDif(secao.dif, maiorEhBom) }}>Variação {fmtSign(secao.dif)}</span>
+    <div className="overflow-hidden rounded-2xl border-2 border-line bg-surface shadow-card">
+      <div className="flex items-center justify-between border-b-2 border-line bg-paper px-4 py-3">
+        <div className="flex items-center gap-2">
+          <span className="h-4 w-1.5 rounded-full" style={{ background: 'rgb(var(--brand))' }} />
+          <h3 className="text-[15px] font-extrabold tracking-tight text-ink">{titulo}</h3>
+        </div>
+        <span className="rounded-full border border-line bg-surface px-2.5 py-0.5 text-[11px] font-bold tnum" style={{ color: corDif(secao.dif, maiorEhBom) }}>Variação {fmtSign(secao.dif)}</span>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-[12.5px]">
