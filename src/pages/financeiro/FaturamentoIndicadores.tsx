@@ -289,7 +289,7 @@ export function FaturamentoIndicadores() {
       {/* Grid de gráficos — 2 linhas que preenchem a altura */}
       <div className="grid min-h-0 flex-1 grid-cols-12 grid-rows-2 gap-2">
         <Tile className="col-span-12 lg:col-span-5 lg:row-span-2" titulo="Evolução do faturamento" tip="Valor faturado por mês de emissão, no período e filtros escolhidos." onDetalhes={() => setDetalhe(detEvolucao())}>
-          <AreaFaturamento serie={serie} />
+          {ESCOPO_MODE ? <BarrasFaturamento serie={serie} /> : <AreaFaturamento serie={serie} />}
         </Tile>
         <Tile className="col-span-12 lg:col-span-4" titulo={LBL_POR_UNI} tip={LBL_POR_UNI_TIP} onDetalhes={() => setDetalhe(detUnidade())}>
           <WaterfallUnidade itens={ind.porUnidade} total={ind.totalFaturado} />
@@ -453,6 +453,46 @@ function useMedida() {
     return () => ro.disconnect()
   }, [])
   return { ref, ...dim }
+}
+
+function BarrasFaturamento({ serie }: { serie: SerieLocal[] }) {
+  const { ref, w: W, h: H } = useMedida()
+  const padL = 12, padR = 14, padT = 24, padB = 26
+  const innerW = W - padL - padR
+  const innerH = H - padT - padB
+  const n = serie.length
+  const vmax = Math.max(1, ...serie.map((s) => s.valor))
+  const baseY = padT + innerH
+  const ys = (v: number) => padT + innerH * (1 - v / vmax)
+  const band = n ? innerW / n : innerW
+  const bw = Math.max(2, Math.min(band * 0.62, 46))
+  const passo = n > 10 ? Math.ceil(n / 10) : 1
+  return (
+    <div ref={ref} className="h-full w-full">
+      {n === 0 ? (
+        <div className="flex h-full items-center text-[12px] text-muted">Sem dados no filtro.</div>
+      ) : (
+        <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: 'block' }} role="img" aria-label="Evolução do faturamento (barras)">
+          <line x1={padL} y1={baseY} x2={W - padR} y2={baseY} stroke="#E2DACE" strokeWidth={1} />
+          {serie.map((s, i) => {
+            const cx = padL + band * i + band / 2
+            const y = ys(s.valor)
+            const alt = Math.max(0, baseY - y)
+            const mostra = i % passo === 0 || i === n - 1
+            return (
+              <g key={s.mes}>
+                <rect x={cx - bw / 2} y={y} width={bw} height={alt} rx={2} fill={COR_FAT} fillOpacity={0.9}>
+                  <title>{`${s.label}: ${fmtBRL(s.valor)} · ${s.qtd} nota(s)`}</title>
+                </rect>
+                {mostra && s.valor > 0 && <text x={cx} y={y - 5} fontSize={10.5} fontWeight={600} textAnchor="middle" fill="#6B7280">{fmtCompacto(s.valor)}</text>}
+                {mostra && <text x={cx} y={H - 8} fontSize={11} textAnchor="middle" fill="#77706a">{s.label}</text>}
+              </g>
+            )
+          })}
+        </svg>
+      )}
+    </div>
+  )
 }
 
 function AreaFaturamento({ serie }: { serie: SerieLocal[] }) {
