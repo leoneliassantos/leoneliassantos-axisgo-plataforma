@@ -52,7 +52,7 @@ export const GUIA_FATURAMENTO: GuiaUploadProps = {
     {
       titulo: 'Opção B — Base exportada (Baixar base)',
       itens: [
-        { titulo: 'Baixe a base atual', texto: 'Clique em **“Baixar base”** para partir da planilha que já está no ar (colunas Empresa · Cliente · … · Emissão · … · Valor Faturado). **Deixe em Consolidado** para vir Batuque e Batux juntas.' },
+        { titulo: 'Baixe a base atual', texto: 'Clique em **“Baixar base”** para partir da planilha que já está no ar (colunas Empresa · Cliente · … · Emissão · … · Valor Faturado). **Deixe em Consolidado** para vir todas as empresas juntas.' },
         { titulo: 'Edite e suba', texto: 'Ajuste no Excel e suba pelo mesmo botão. **Não precisa** escolher empresa/mês — o arquivo já traz isso. É a **fonte da verdade do mês**: quem sair da planilha, sai do sistema.' },
       ],
     },
@@ -65,7 +65,7 @@ export const GUIA_FATURAMENTO: GuiaUploadProps = {
   aviso: {
     titulo: 'Importante',
     itens: [
-      'A **Base substitui o mês inteiro** (Batuque **e** Batux): o que não estiver no arquivo é **removido** daquele mês.',
+      'A **Base substitui o mês inteiro** (todas as empresas): o que não estiver no arquivo é **removido** daquele mês.',
       'Por isso, comece sempre pelo **“Baixar base” em Consolidado** e edite em cima dela.',
       'Os **outros meses** (fora do arquivo) **ficam intactos**.',
       'Notas repetidas no Excel (mesmo documento) são **unificadas** automaticamente.',

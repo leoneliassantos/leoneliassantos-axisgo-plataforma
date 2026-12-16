@@ -27,7 +27,9 @@ const LBL_DESC = ESCOPO_MODE ? 'Descrição' : 'Descrição (evento)'
 
 const CONSOLIDADO = '__consolidado__'
 const GRAD_KPI = resolveKpiGradient('linear-gradient(180deg, #FE9F2E 0%, #FB5403 55%, #F5390A 100%)')
-const EMPRESAS_UPLOAD = ['Batuque', 'Batux']
+// Empresas do seletor de upload — configurável por cliente (isolamento!):
+// VITE_FAT_EMPRESAS="MRS,APL". Sem a env, cai nas do Batux (retrocompat).
+const EMPRESAS_UPLOAD = ((import.meta.env.VITE_FAT_EMPRESAS as string | undefined)?.split(',').map((s) => s.trim()).filter(Boolean)) ?? ['Batuque', 'Batux']
 const MESES_FULL = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
 
 const fmt0 = (v: number) => Math.round(v).toLocaleString('pt-BR')
@@ -56,7 +58,7 @@ export function FaturamentoLista() {
   const [unidadeSel, setUnidadeSel] = useState('todos')
   const [statusSel, setStatusSel] = useState<'todos' | 'pago' | 'areceber'>('todos')
   const [busca, setBusca] = useState('')
-  const [uploadEmpresa, setUploadEmpresa] = useState<string>('Batuque')
+  const [uploadEmpresa, setUploadEmpresa] = useState<string>(EMPRESAS_UPLOAD[0] ?? '')
   const [uploadAno, setUploadAno] = useState<number>(() => new Date().getFullYear())
   const [uploadMes, setUploadMes] = useState<number>(() => new Date().getMonth() + 1) // 1..12
   const [painelAberto, setPainelAberto] = useState(false)
@@ -434,7 +436,7 @@ export function FaturamentoLista() {
           <div>
             <h2 className="font-serif text-base font-semibold text-ink">Faturamento</h2>
             <p className="text-[12px] text-muted">
-              Base do Publi (Mapa de Faturamento) · uma linha por nota · métrica: Valor Faturado
+              Uma linha por nota · métrica: Valor Faturado
               {demo ? ' · modo demonstração (sem banco)' : ''}
             </p>
           </div>

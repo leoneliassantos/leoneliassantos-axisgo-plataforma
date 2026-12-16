@@ -7,6 +7,7 @@ import { GUIA_FLUXO_CAIXA } from '../../components/guiasUpload'
 import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelOpcoes'
 import { AcoesModulo } from '../../components/BarraModulo'
 import { resolveColor } from '../../lib/chartPalette'
+import { CLIENT } from '../../config/client'
 
 const COR_POS = resolveColor('VITE_CHART_POSITIVO', '#15805A')
 const COR_NEG = resolveColor('VITE_CHART_NEGATIVO', '#C0392B')
@@ -354,7 +355,7 @@ export function FluxoCaixa() {
       XLSX.utils.book_append_sheet(wb, ws, 'BD Sistema')
       const h = new Date()
       const z = (n: number) => `${n < 10 ? '0' : ''}${n}`
-      XLSX.writeFile(wb, `Base FC - Batux - ${h.getFullYear()}${z(h.getMonth() + 1)}${z(h.getDate())}.xlsx`)
+      XLSX.writeFile(wb, `Base FC - ${CLIENT.nome} - ${h.getFullYear()}${z(h.getMonth() + 1)}${z(h.getDate())}.xlsx`)
     } catch (e) {
       setErro(`Erro ao baixar a base: ${(e as Error).message}`)
     } finally {
