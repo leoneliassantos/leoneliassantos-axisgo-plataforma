@@ -100,7 +100,9 @@ function OrcamentoView() {
   const [view, setView] = useState<View>('comparativo')
   const [regimeSel, setRegimeSel] = useState<RegimeId>('lp_sem')
   const [painelAberto, setPainelAberto] = useState(false)
+  const [logRefresh, setLogRefresh] = useState(0)  // bump → recarrega o histórico de premissas
   const fileRef = useRef<HTMLInputElement>(null)
+  const premissasBase = useRef<Premissas>(PREMISSAS_PADRAO)  // baseline carregado (p/ diff de auditoria)
 
   const base = useMemo(() => (contas ? montarBase(contasParaDetalhe(contas), premissas) : null), [contas, premissas])
   const detalhada = useMemo(() => !!contas && contas.some((c) => c.bloco === 'folha' || c.bloco === 'despesa'), [contas])
@@ -137,6 +139,7 @@ function OrcamentoView() {
     for (const r of (rp.data ?? []) as { chave: string; valor: number | string }[])
       if (r.chave in prem) prem[r.chave as keyof Premissas] = Number(r.valor)
     setPremissas(prem)
+    premissasBase.current = prem  // baseline p/ o diff de auditoria
   }, [mode])
 
   useEffect(() => { carregarVersoes() }, [carregarVersoes])
@@ -189,12 +192,29 @@ function OrcamentoView() {
     }
   }
 
+  // Auditoria (Fase 3): grava o diff (de→para) das premissas que mudaram vs o baseline carregado.
+  // Não bloqueia o save — se o log falhar, só avisa no console.
+  async function registrarLogPremissas(versaoId: number, base: Premissas, atual: Premissas) {
+    if (mode !== 'supabase' || !supabase) return
+    const itens = PREMISSAS_META
+      .filter((m) => Number(base[m.chave]) !== Number(atual[m.chave]))
+      .map((m) => ({ chave: m.chave, label: m.label, grupo: m.grupo, valor_de: base[m.chave], valor_para: atual[m.chave] }))
+    if (!itens.length) return
+    const { error } = await supabase.rpc('fin_orcamento_premissa_log_registrar', { p_versao_id: versaoId, p_itens: itens })
+    if (error) console.warn('Não consegui registrar o log de premissas:', error.message)
+  }
+
   async function salvar() {
     if (!contas || versaoSel == null) return
     const nome = versoes.find((v) => v.id === versaoSel)?.nome ?? 'Versão'
     setBusy(true); setErro(null)
     const id = await persistir(versaoSel, nome, contas, premissas)
-    if (id != null) { setSujo(false); setAviso('Alterações salvas na versão.') }
+    if (id != null) {
+      await registrarLogPremissas(versaoSel, premissasBase.current, premissas)
+      premissasBase.current = { ...premissas }
+      setLogRefresh((n) => n + 1)
+      setSujo(false); setAviso('Alterações salvas na versão.')
+    }
     setBusy(false)
   }
 
@@ -307,6 +327,7 @@ function OrcamentoView() {
       ) : view === 'preencher' ? (
         <Preencher
           contas={contas} premissas={premissas} detalhada={detalhada} sujo={sujo} busy={busy}
+          versaoId={versaoSel} logRefresh={logRefresh}
           onEditar={editarConta} onEditarTodos={editarContaTodos} onRenomear={renomearConta}
           onRemover={removerConta} onAdicionar={adicionarConta} onPremissa={editarPremissa} onDestino={editarDestino}
           onQtd={editarQtd} onMeta={editarMeta}
@@ -431,7 +452,7 @@ function CenarioView({ cenarios, regimeSel, setRegimeSel, cenario, premissas }: 
           ))}
         </ul>
         {exp.nota && <p className="mt-2.5 rounded-lg bg-paper px-3 py-2 text-[11.5px] italic leading-snug text-muted">{exp.nota}</p>}
-        <p className="mt-2 text-[10.5px] text-muted">As alíquotas acima vêm das <b className="text-ink">premissas desta versão</b> — ao editá-las (próxima fase), a explicação e os cálculos se atualizam juntos.</p>
+        <p className="mt-2 text-[10.5px] text-muted">As alíquotas acima vêm das <b className="text-ink">premissas desta versão</b> — ao editá-las em <b className="text-ink">Preencher → Premissas</b>, a explicação e os cálculos se atualizam juntos, e a mudança fica registrada no histórico (quem/quando).</p>
       </div>
       <div className="rounded-xl border border-line bg-surface shadow-card">
         <table className="w-full table-fixed border-collapse text-[10px]">
@@ -536,6 +557,7 @@ function CelulaNum({ valor, onCommit }: { valor: number; onCommit: (v: number) =
 
 interface PreencherProps {
   contas: Conta[]; premissas: Premissas; detalhada: boolean; sujo: boolean; busy: boolean
+  versaoId: number | null; logRefresh: number
   onEditar: (chave: string, mes: number, valor: number) => void
   onEditarTodos: (chave: string, valores: number[]) => void
   onRenomear: (chave: string, label: string) => void
@@ -573,7 +595,7 @@ function Preencher(p: PreencherProps) {
       </div>
 
       {amb === 'premissas' ? (
-        <PremissasEditor premissas={p.premissas} onPremissa={p.onPremissa} />
+        <PremissasEditor premissas={p.premissas} onPremissa={p.onPremissa} versaoId={p.versaoId} logRefresh={p.logRefresh} />
       ) : amb === 'folha' ? (
         <FolhaAmbiente contas={p.contas} premissas={p.premissas} onEditar={p.onEditar} onEditarTodos={p.onEditarTodos} onRenomear={p.onRenomear} onRemover={p.onRemover} onAdicionar={p.onAdicionar} onDestino={p.onDestino} onQtd={p.onQtd} onMeta={p.onMeta} />
       ) : (
@@ -893,30 +915,100 @@ function FolhaResumo({ salarioAnual, beneficioAnual, premissas: p }: { salarioAn
   )
 }
 
-function PremissasEditor({ premissas, onPremissa }: { premissas: Premissas; onPremissa: (c: keyof Premissas, v: number) => void }) {
+// % das premissas que são percentuais (p/ formatar o histórico de forma consistente).
+const PREM_PCT = new Set(PREMISSAS_META.filter((m) => m.pct).map((m) => m.chave as string))
+const fmtPremValor = (chave: string, v: number | null) =>
+  v == null ? '—' : PREM_PCT.has(chave) ? pctFixo(v) : v.toLocaleString('pt-BR', { maximumFractionDigits: 4 })
+
+interface PremLog { chave: string; label: string | null; grupo: string | null; valor_de: number | null; valor_para: number | null; alterado_por: string | null; alterado_em: string | null }
+
+function PremissasEditor({ premissas, onPremissa, versaoId, logRefresh }: { premissas: Premissas; onPremissa: (c: keyof Premissas, v: number) => void; versaoId: number | null; logRefresh: number }) {
   const grupos = Array.from(new Set(PREMISSAS_META.map((m) => m.grupo)))
+  const [log, setLog] = useState<PremLog[]>([])
+  const [logErro, setLogErro] = useState(false)
+
+  useEffect(() => {
+    let vivo = true
+    ;(async () => {
+      if (versaoId == null || !supabase) { setLog([]); return }
+      const { data, error } = await supabase.from('fin_orcamento_premissa_log')
+        .select('chave, label, grupo, valor_de, valor_para, alterado_por, alterado_em')
+        .eq('versao_id', versaoId).order('alterado_em', { ascending: false }).limit(50)
+      if (!vivo) return
+      if (error) { setLogErro(true); setLog([]); return }
+      setLogErro(false); setLog((data ?? []) as PremLog[])
+    })()
+    return () => { vivo = false }
+  }, [versaoId, logRefresh])
+
+  const fmtQuando = (iso: string | null) => {
+    if (!iso) return ''
+    const d = new Date(iso)
+    return isNaN(d.getTime()) ? '' : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+  }
+
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      {grupos.map((g) => (
-        <div key={g} className="rounded-xl border border-line bg-surface p-3 shadow-card">
-          <h3 className="mb-2 text-[12px] font-bold text-ink">{g}</h3>
-          <div className="flex flex-col gap-1.5">
-            {PREMISSAS_META.filter((m) => m.grupo === g).map((m) => {
-              const val = premissas[m.chave]
-              return (
-                <label key={m.chave} className="flex items-center gap-2 text-[11.5px]">
-                  <span className="min-w-0 flex-1 text-muted">{m.label}</span>
-                  <input
-                    defaultValue={m.pct ? (val * 100).toLocaleString('pt-BR', { maximumFractionDigits: 4 }) : String(val).replace('.', ',')}
-                    onBlur={(e) => { const n = parseCell(e.target.value); onPremissa(m.chave, m.pct ? n / 100 : n) }}
-                    className="w-20 rounded border border-line bg-white px-1.5 py-0.5 text-right tabular-nums outline-none focus:border-ink/40" />
-                  <span className="w-3 text-[10px] text-muted">{m.pct ? '%' : ''}</span>
-                </label>
-              )
-            })}
+    <div className="flex flex-col gap-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {grupos.map((g) => (
+          <div key={g} className="rounded-xl border border-line bg-surface p-3 shadow-card">
+            <h3 className="mb-2 text-[12px] font-bold text-ink">{g}</h3>
+            <div className="flex flex-col gap-1.5">
+              {PREMISSAS_META.filter((m) => m.grupo === g).map((m) => {
+                const val = premissas[m.chave]
+                return (
+                  <label key={m.chave} className="flex items-center gap-2 text-[11.5px]">
+                    <span className="min-w-0 flex-1 text-muted">{m.label}</span>
+                    <input
+                      defaultValue={m.pct ? (val * 100).toLocaleString('pt-BR', { maximumFractionDigits: 4 }) : String(val).replace('.', ',')}
+                      onBlur={(e) => { const n = parseCell(e.target.value); onPremissa(m.chave, m.pct ? n / 100 : n) }}
+                      className="w-20 rounded border border-line bg-white px-1.5 py-0.5 text-right tabular-nums outline-none focus:border-ink/40" />
+                    <span className="w-3 text-[10px] text-muted">{m.pct ? '%' : ''}</span>
+                  </label>
+                )
+              })}
+            </div>
           </div>
+        ))}
+      </div>
+
+      {/* Histórico de alterações (auditoria) — quem/quando/de→para. Registrado ao Salvar. */}
+      <div className="rounded-xl border border-line bg-surface p-3.5 shadow-card">
+        <div className="flex items-center gap-2">
+          <h3 className="text-[12px] font-bold text-ink">Histórico de alterações</h3>
+          <span className="text-[10.5px] text-muted">quem alterou cada premissa, quando e o valor anterior → novo</span>
         </div>
-      ))}
+        {logErro ? (
+          <p className="mt-2 text-[11.5px] text-muted">Rode <code className="rounded bg-paper px-1">fin-orcamento-auditoria.sql</code> no Supabase para ativar o log.</p>
+        ) : log.length === 0 ? (
+          <p className="mt-2 text-[11.5px] text-muted">Nenhuma alteração registrada nesta versão ainda. As próximas edições de premissas aparecem aqui ao salvar.</p>
+        ) : (
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full border-collapse text-[11.5px]">
+              <thead>
+                <tr className="text-left text-[10px] font-bold uppercase tracking-wide text-muted">
+                  <th className="px-2 py-1.5">Quando</th>
+                  <th className="px-2 py-1.5">Quem</th>
+                  <th className="px-2 py-1.5">Premissa</th>
+                  <th className="px-2 py-1.5 text-right">De</th>
+                  <th className="px-2 py-1.5 text-right">Para</th>
+                </tr>
+              </thead>
+              <tbody>
+                {log.map((l, i) => (
+                  <tr key={i} className="border-t border-line/60">
+                    <td className="whitespace-nowrap px-2 py-1.5 tabular-nums text-muted">{fmtQuando(l.alterado_em)}</td>
+                    <td className="whitespace-nowrap px-2 py-1.5 text-ink">{l.alterado_por ?? '—'}</td>
+                    <td className="px-2 py-1.5 text-ink">{l.label ?? l.chave}{l.grupo ? <span className="text-muted"> · {l.grupo}</span> : null}</td>
+                    <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums text-muted">{fmtPremValor(l.chave, l.valor_de)}</td>
+                    <td className="whitespace-nowrap px-2 py-1.5 text-right font-semibold tabular-nums text-ink">{fmtPremValor(l.chave, l.valor_para)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
