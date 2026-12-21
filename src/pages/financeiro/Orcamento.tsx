@@ -10,6 +10,10 @@ import {
   type Premissas, type Cenario, type RegimeId, type LinhaDetalhe, type MetaBeneficio,
 } from './orcamentoMotor'
 import { parseOrcamentoFile } from './orcamentoImport'
+import TributosOficial from './TributosOficial'
+
+// opt-in (só Kanudos): simulador tributário oficial da Reforma dentro do Comparativo
+const TRIBUTOS_REFORMA = import.meta.env.VITE_ORC_TRIBUTOS_REFORMA === '1'
 
 /* Conta = uma linha do detalhe (editável), com os 12 meses pivotados. */
 interface Conta { bloco: string; grupo: string | null; linha_chave: string; label: string; ordem: number; valores: number[]; quantidade?: number; meta?: MetaBeneficio | null }
@@ -417,6 +421,7 @@ function Comparativo({ cenarios, melhor }: { cenarios: Cenario[]; melhor?: Cenar
         </table>
       </div>
       <p className="text-[11px] text-muted">Regimes ordenados pelo <b className="text-ink">Resultado</b> anual (maior → menor). Impostos reconciliados com a planilha de budget; Resultado recalculado de forma consistente a partir de uma base única.</p>
+      {TRIBUTOS_REFORMA && <TributosOficial receitaAnual={cenarios[0]?.resumo.receita ?? 0} />}
     </div>
   )
 }

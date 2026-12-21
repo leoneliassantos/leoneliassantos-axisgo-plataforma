@@ -1,4 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "rewrites": [{ "source": "/((?!assets/|modulos/|setup/).*)", "destination": "/index.html" }]
+  "rewrites": [{ "source": "/((?!assets/|modulos/|setup/|api/).*)", "destination": "/index.html" }],
+  "functions": {
+    "api/tributos.ts": {
+      "includeFiles": "node_modules/calculadora-rtc-core/db/calculadora.db"
+    }
+  }
 }
