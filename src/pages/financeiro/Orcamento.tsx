@@ -7,10 +7,11 @@ import { PainelOpcoes, BotaoOpcoes, SecaoPainel } from '../../components/PainelO
 import { resolvePalette } from '../../lib/chartPalette'
 import {
   REGIMES, PREMISSAS_META, PREMISSAS_PADRAO, zero12, montarBase, calcularTodos, calcularCenario, explicarRegime, resumoFolha, MESES,
-  type Premissas, type Cenario, type RegimeId, type LinhaDetalhe, type MetaBeneficio,
+  type Premissas, type Cenario, type RegimeId, type LinhaDetalhe, type MetaBeneficio, type TributoOficialReforma,
 } from './orcamentoMotor'
 import { parseOrcamentoFile } from './orcamentoImport'
 import TributosOficial from './TributosOficial'
+import { carregarLiquidoOficialDRE, type LiquidoOficial } from './tributosOficialDRE'
 
 // opt-in (só Kanudos): simulador tributário oficial da Reforma dentro do Comparativo
 const TRIBUTOS_REFORMA = import.meta.env.VITE_ORC_TRIBUTOS_REFORMA === '1'
@@ -105,6 +106,7 @@ function OrcamentoView() {
   const [regimeSel, setRegimeSel] = useState<RegimeId>('lp_sem')
   const [painelAberto, setPainelAberto] = useState(false)
   const [logRefresh, setLogRefresh] = useState(0)  // bump → recarrega o histórico de premissas
+  const [oficial, setOficial] = useState<LiquidoOficial | null>(null)  // Fase B: CBS/IBS líquido oficial (reforma)
   const fileRef = useRef<HTMLInputElement>(null)
   const premissasBase = useRef<Premissas>(PREMISSAS_PADRAO)  // baseline carregado (p/ diff de auditoria)
 
@@ -149,11 +151,30 @@ function OrcamentoView() {
   useEffect(() => { carregarVersoes() }, [carregarVersoes])
   useEffect(() => { carregarVersao(versaoSel) }, [versaoSel, carregarVersao])
 
-  const cenarios = useMemo<Cenario[]>(() => (base ? calcularTodos(base, premissas) : []), [base, premissas])
+  // Fase B: busca o CBS/IBS líquido oficial (débito−crédito) p/ alimentar os
+  // regimes de reforma na DRE. Só Kanudos (TRIBUTOS_REFORMA). Recalcula quando a
+  // receita/MP orçada muda. Base creditável = MP (mp_pct × receita) — ver helper.
+  useEffect(() => {
+    if (!TRIBUTOS_REFORMA || !base) { setOficial(null); return }
+    const receitaBrutaAnual = base.receita.reduce((s, v) => s + v, 0)
+    if (!(receitaBrutaAnual > 0)) { setOficial(null); return }
+    const mpAnual = receitaBrutaAnual * premissas.mp_pct
+    let vivo = true
+    carregarLiquidoOficialDRE({ receitaBrutaAnual, mpAnual }).then((r) => { if (vivo) setOficial(r) })
+    return () => { vivo = false }
+  }, [base, premissas.mp_pct])
+
+  // só repassa ao motor quando o cálculo oficial deu certo (senão fallback = 11,3%).
+  const oficialMotor = useMemo<TributoOficialReforma | null>(
+    () => (oficial?.ok ? { liquidoAnual: oficial.liquidoAnual } : null),
+    [oficial?.ok, oficial?.liquidoAnual],
+  )
+
+  const cenarios = useMemo<Cenario[]>(() => (base ? calcularTodos(base, premissas, oficialMotor) : []), [base, premissas, oficialMotor])
   const melhor = cenarios[0]
   // mantém o regime selecionado válido (default = melhor)
   useEffect(() => { if (cenarios.length && !cenarios.some((c) => c.regime.id === regimeSel)) setRegimeSel(cenarios[0].regime.id) }, [cenarios, regimeSel])
-  const cenarioSel = useMemo(() => (base ? calcularCenario(base, premissas, regimeSel) : null), [base, premissas, regimeSel])
+  const cenarioSel = useMemo(() => (base ? calcularCenario(base, premissas, regimeSel, oficialMotor) : null), [base, premissas, regimeSel, oficialMotor])
 
   const premPayload = (p: Premissas) => PREMISSAS_META.map((m) => ({ chave: m.chave, valor: p[m.chave], label: m.label, grupo: m.grupo }))
   const linhasPayload = (cs: Conta[]) =>
@@ -338,7 +359,7 @@ function OrcamentoView() {
           onSalvar={salvar} onSalvarNova={salvarComoNova} onReimportar={() => fileRef.current?.click()}
         />
       ) : view === 'comparativo' ? (
-        <Comparativo cenarios={cenarios} melhor={melhor} />
+        <Comparativo cenarios={cenarios} melhor={melhor} oficial={oficial} />
       ) : view === 'cenario' ? (
         <CenarioView cenarios={cenarios} regimeSel={regimeSel} setRegimeSel={setRegimeSel} cenario={cenarioSel!} premissas={premissas} />
       ) : (
@@ -365,7 +386,7 @@ function OrcamentoView() {
 }
 
 /* ============================ Comparativo ============================ */
-function Comparativo({ cenarios, melhor }: { cenarios: Cenario[]; melhor?: Cenario }) {
+function Comparativo({ cenarios, melhor, oficial }: { cenarios: Cenario[]; melhor?: Cenario; oficial?: LiquidoOficial | null }) {
   const linhas: { chave: string; label: string; get: (c: Cenario) => number; pct?: boolean; forte?: boolean }[] = [
     { chave: 'receita', label: 'Receita', get: (c) => c.resumo.receita },
     { chave: 'impostos', label: 'Impostos', get: (c) => c.resumo.impostos },
@@ -421,6 +442,19 @@ function Comparativo({ cenarios, melhor }: { cenarios: Cenario[]; melhor?: Cenar
         </table>
       </div>
       <p className="text-[11px] text-muted">Regimes ordenados pelo <b className="text-ink">Resultado</b> anual (maior → menor). Impostos reconciliados com a planilha de budget; Resultado recalculado de forma consistente a partir de uma base única.</p>
+      {TRIBUTOS_REFORMA && oficial && (
+        oficial.ok ? (
+          <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-800">
+            ✅ <b>Reforma com imposto oficial.</b> Os cenários de reforma usam o CBS/IBS <b>líquido oficial</b> (débito − crédito) no lugar da aproximação de 11,3%:
+            débito {reais(oficial.debitoAnual)} − crédito {reais(oficial.creditoAnual)} = <b>{reais(oficial.liquidoAnual)}</b>/ano
+            {oficial.familia && <> · família <b>{oficial.familia}</b></>}. Crédito só sobre MP/embalagem ({reais(oficial.baseCredito)}); folha é CLT (não credita).
+          </p>
+        ) : (
+          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
+            ⚠️ <b>Reforma na aproximação de 11,3%</b> (imposto oficial indisponível: {oficial.erro}). Os cenários de reforma seguem o cálculo aproximado até o oficial responder.
+          </p>
+        )
+      )}
       {TRIBUTOS_REFORMA && <TributosOficial receitaAnual={cenarios[0]?.resumo.receita ?? 0} />}
     </div>
   )
