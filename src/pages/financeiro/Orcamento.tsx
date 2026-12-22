@@ -159,12 +159,15 @@ function OrcamentoView() {
     const receitaBrutaAnual = base.receita.reduce((s, v) => s + v, 0)
     if (!(receitaBrutaAnual > 0)) { setOficial(null); return }
     const mpAnual = receitaBrutaAnual * premissas.mp_pct
+    // alíquota efetiva da reforma 2027 vem da premissa (editável/auditável), aplicada
+    // como CBS efetivo (IBS 0). Dirige o cálculo oficial E a desinflação no motor.
+    const cbsNominal = premissas.repasse_cbs_ibs * 100
     let vivo = true
-    carregarLiquidoOficialDRE({ receitaBrutaAnual, mpAnual }).then((r) => { if (vivo) setOficial(r) })
+    carregarLiquidoOficialDRE({ receitaBrutaAnual, mpAnual, cbsNominal, ibsNominal: 0 }).then((r) => { if (vivo) setOficial(r) })
     return () => { vivo = false }
-  }, [base, premissas.mp_pct])
+  }, [base, premissas.mp_pct, premissas.repasse_cbs_ibs])
 
-  // só repassa ao motor quando o cálculo oficial deu certo (senão fallback = 11,3%).
+  // só repassa ao motor quando o cálculo oficial deu certo (senão fallback = premissa).
   const oficialMotor = useMemo<TributoOficialReforma | null>(
     () => (oficial?.ok ? { liquidoAnual: oficial.liquidoAnual } : null),
     [oficial?.ok, oficial?.liquidoAnual],
@@ -446,13 +449,14 @@ function Comparativo({ cenarios, melhor, oficial }: { cenarios: Cenario[]; melho
       {TRIBUTOS_REFORMA && oficial && (
         oficial.ok ? (
           <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-800">
-            ✅ <b>Reforma com imposto oficial.</b> Os cenários de reforma usam o CBS/IBS <b>líquido oficial</b> (débito − crédito) no lugar da aproximação de 11,3%:
+            ✅ <b>Reforma com imposto oficial (2027).</b> Os cenários de reforma usam o CBS/IBS <b>líquido oficial</b> (débito − crédito):
             débito {reais(oficial.debitoAnual)} − crédito {reais(oficial.creditoAnual)} = <b>{reais(oficial.liquidoAnual)}</b>/ano
+            {oficial.baseDebito > 0 && <> · alíquota efetiva <b>{pctFixo(oficial.debitoAnual / oficial.baseDebito)}</b></>}
             {oficial.familia && <> · família <b>{oficial.familia}</b></>}. Crédito só sobre MP/embalagem ({reais(oficial.baseCredito)}); folha é CLT (não credita).
           </p>
         ) : (
           <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
-            ⚠️ <b>Reforma na aproximação de 11,3%</b> (imposto oficial indisponível: {oficial.erro}). Os cenários de reforma seguem o cálculo aproximado até o oficial responder.
+            ⚠️ <b>Reforma na aproximação</b> (imposto oficial indisponível: {oficial.erro}). Os cenários de reforma seguem o cálculo aproximado da premissa até o oficial responder.
           </p>
         )
       )}

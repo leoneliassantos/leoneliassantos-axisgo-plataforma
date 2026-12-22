@@ -1,6 +1,6 @@
 /**
  * Orçamento (FP&A) — Fase B: cálculo do CBS/IBS LÍQUIDO oficial (débito − crédito)
- * que alimenta a DRE dos regimes de reforma (substitui a aproximação de 11,3%).
+ * que alimenta a DRE dos regimes de reforma (substitui a aproximação da premissa).
  *
  * Carrega a config fiscal (município/UF + família fiscal de-para em
  * fin_tributos_config / fin_tributos_depara), monta a operação de VENDA (débito
@@ -16,14 +16,17 @@
  *    creditável. Folha é toda CLT (não credita). "Outros custos diretos" ficam de
  *    fora até o passo 4 (marcador "gera crédito" por grupo) — conservador: não
  *    superestima crédito (logo não subestima imposto).
- *  - Cenário: reforma PLENA (fato gerador 2027) com alíquotas nominais de referência
- *    (8,8% CBS / 17,7% IBS) — editáveis no futuro; a confirmar com o contador.
+ *  - Alíquota: EFETIVA da reforma para 2027 = 10,4% (10,5% de referência legal − 0,1pp
+ *    da entrada inicial do IBS). Vem da premissa `repasse_cbs_ibs` (editável/auditável),
+ *    aplicada como CBS efetivo (IBS 0) — o total é o que importa p/ a absorção. NÃO usar
+ *    a alíquota cheia de estado final (26,5%) num budget 2027.
  */
 import { supabase } from '../../lib/supabase'
 
-// Alíquotas nominais de referência da reforma plena (mesmas do cartão da Fase A).
-export const ALIQ_CBS_PADRAO = 8.8
-export const ALIQ_IBS_PADRAO = 17.7
+// Alíquota efetiva da reforma 2027 (fallback se a premissa não vier). CBS carrega a
+// efetiva total; IBS 0 (o split CBS×IBS é imaterial p/ o valor absorvido).
+export const ALIQ_CBS_PADRAO = 10.4
+export const ALIQ_IBS_PADRAO = 0
 const MUNICIPIO_PADRAO = 3525102 // Jandira/SP
 const UF_PADRAO = 'SP'
 

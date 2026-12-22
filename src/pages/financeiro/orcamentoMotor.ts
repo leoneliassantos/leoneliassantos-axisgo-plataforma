@@ -45,7 +45,7 @@ export interface Premissas {
   irpj_adicional_teto: number // 20000 — teto mensal do adicional
   presuncao_csll: number      // 0.12  — base presumida CSLL
   csll_pct: number            // 0.09
-  repasse_cbs_ibs: number     // 0.113 — crédito/repasse CBS-IBS sobre a MP (reforma)
+  repasse_cbs_ibs: number     // 0.104 — CBS/IBS reforma: alíquota EFETIVA 2027 (dirige o cálculo oficial e a desinflação)
   // FOLHA. Provisões (13º, férias) formam a "base com provisões" = salário × (1 + 13º + férias).
   // Os encargos incidem sobre ESSA base (compõem). FGTS em todos; INSS/RAT/Terceiros só LP/Real
   // (no Simples o CPP está no DAS). Fator = (1+13º+férias) × (1 + encargos do regime).
@@ -64,7 +64,7 @@ export const PREMISSAS_PADRAO: Premissas = {
   simples_nominal: 0.30, simples_parcela: 720000, simples_reducao_hibrido: 0.255,
   piscofins_pct: 0.0365, pis_cofins_real: 0.0925, presuncao_irpj: 0.08, irpj_pct: 0.15,
   irpj_adicional_pct: 0.10, irpj_adicional_teto: 20000, presuncao_csll: 0.12, csll_pct: 0.09,
-  repasse_cbs_ibs: 0.113,
+  repasse_cbs_ibs: 0.104,
   decimo_pct: 0.083333, ferias_pct: 0.111111, fgts_pct: 0.08, patronal_pct: 0.20, rat_pct: 0.03, fap: 1.0, terceiros_pct: 0.058,
   dias_uteis: 22,
 }
@@ -88,7 +88,7 @@ export const PREMISSAS_META: { chave: keyof Premissas; label: string; grupo: str
   { chave: 'irpj_adicional_teto', label: 'IRPJ — teto do adicional (mês)', grupo: 'Lucro Presumido' },
   { chave: 'presuncao_csll', label: 'CSLL — base presumida', grupo: 'Lucro Presumido', pct: true },
   { chave: 'csll_pct', label: 'CSLL — alíquota', grupo: 'Lucro Presumido', pct: true },
-  { chave: 'repasse_cbs_ibs', label: 'CBS/IBS — repasse/crédito s/ MP (reforma)', grupo: 'Reforma', pct: true },
+  { chave: 'repasse_cbs_ibs', label: 'CBS/IBS reforma — alíquota efetiva (2027)', grupo: 'Reforma', pct: true },
   { chave: 'decimo_pct', label: '13º — provisão (1/12)', grupo: 'Folha', pct: true },
   { chave: 'ferias_pct', label: 'Férias + 1/3 — provisão (1/9)', grupo: 'Folha', pct: true },
   { chave: 'fgts_pct', label: 'FGTS (todos os regimes)', grupo: 'Folha', pct: true },
@@ -312,7 +312,7 @@ export interface Cenario { regime: Regime; linhas: LinhaDRE[]; resumo: ResumoCen
 
 /* Fase B — CBS/IBS LÍQUIDO oficial (débito−crédito) do ano, vindo do endpoint
  * /api/tributos (motor oficial da Receita Federal). Quando informado, substitui a
- * aproximação `repasse_cbs_ibs` (11,3%) nos cenários de REFORMA (só eles). */
+ * aproximação da premissa `repasse_cbs_ibs` (alíquota efetiva 2027) nos cenários de REFORMA (só eles). */
 export interface TributoOficialReforma { liquidoAnual: number }
 
 /* Monta a DRE completa de um regime a partir da base + premissas.
