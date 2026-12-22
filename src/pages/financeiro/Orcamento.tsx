@@ -390,6 +390,7 @@ function Comparativo({ cenarios, melhor, oficial }: { cenarios: Cenario[]; melho
   const linhas: { chave: string; label: string; get: (c: Cenario) => number; pct?: boolean; forte?: boolean }[] = [
     { chave: 'receita', label: 'Receita', get: (c) => c.resumo.receita },
     { chave: 'impostos', label: 'Impostos', get: (c) => c.resumo.impostos },
+    { chave: 'cbs_abs', label: 'CBS/IBS absorvido (reforma)', get: (c) => c.resumo.cbsAbsorvido },
     { chave: 'carga', label: 'Carga tributária', get: (c) => c.resumo.cargaTrib, pct: true },
     { chave: 'rl', label: 'Receita Líquida', get: (c) => c.resumo.receitaLiquida },
     { chave: 'lb', label: 'Lucro Bruto', get: (c) => c.resumo.lucroBruto },
@@ -433,7 +434,7 @@ function Comparativo({ cenarios, melhor, oficial }: { cenarios: Cenario[]; melho
                 <td className="sticky left-0 z-10 whitespace-nowrap px-4 py-2 text-left" style={{ background: l.forte ? '#f6f5f1' : '#fff', fontWeight: l.forte ? 700 : 500, color: '#241f1a' }}>{l.label}</td>
                 {cenarios.map((c, i) => {
                   const v = l.get(c)
-                  const cor = l.chave === 'resultado' ? (v >= 0 ? COR_POS : COR_NEG) : l.chave === 'impostos' || l.chave === 'carga' ? COR_IMP : '#241f1a'
+                  const cor = l.chave === 'resultado' ? (v >= 0 ? COR_POS : COR_NEG) : l.chave === 'impostos' || l.chave === 'carga' || l.chave === 'cbs_abs' ? COR_IMP : '#241f1a'
                   return <td key={c.regime.id} className="whitespace-nowrap px-4 py-2 text-right tabular-nums" style={{ fontWeight: l.forte ? 700 : 400, color: cor, background: i === 0 ? '#f7fbf8' : undefined }}>{l.pct ? pctFixo(v) : reais(v)}</td>
                 })}
               </tr>

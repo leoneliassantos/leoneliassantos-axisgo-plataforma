@@ -303,7 +303,7 @@ export interface LinhaDRE {
   pctRL?: number        // % sobre a Receita Líquida anual (linhas-chave)
 }
 export interface ResumoCenario {
-  receita: number; impostos: number; cargaTrib: number
+  receita: number; impostos: number; cbsAbsorvido: number; cargaTrib: number
   receitaLiquida: number; lucroBruto: number; margemBruta: number
   ebitda: number; margemEbitda: number
   resultado: number; margem: number
@@ -386,10 +386,16 @@ export function calcularCenario(base: BaseOperacional, p: Premissas, regime: Reg
 
   const receitaAnual = soma(receita)
   const resultadoAnual = soma(resultado)
+  // Carga tributária = carga TOTAL sobre a receita: linha "Impostos" (ICMS/Simples/
+  // IRPJ…) + o CBS/IBS absorvido (que mora em linha separada da DRE). Sem somar o
+  // absorvido, os cenários de reforma pareciam ter a MENOR carga tendo o PIOR
+  // resultado. cbsAbs é 0 nos regimes não-reforma, então eles não mudam.
+  const cbsAbsAnual = soma(cbsAbs)
   const resumo: ResumoCenario = {
     receita: receitaAnual,
     impostos: soma(impostos),
-    cargaTrib: receitaAnual !== 0 ? soma(impostos) / receitaAnual : 0,
+    cbsAbsorvido: cbsAbsAnual,
+    cargaTrib: receitaAnual !== 0 ? (soma(impostos) + cbsAbsAnual) / receitaAnual : 0,
     receitaLiquida: rlAnual,
     lucroBruto: soma(lucroBruto),
     margemBruta: pct(soma(lucroBruto)),
