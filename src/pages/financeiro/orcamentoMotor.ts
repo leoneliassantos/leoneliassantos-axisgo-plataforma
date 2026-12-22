@@ -230,12 +230,19 @@ const sub = (a: Vetor12, b: Vetor12): Vetor12 => a.map((x, i) => x - b[i])
  * repasse); `mp` = MP e embalagem do mês. Reconciliado ao centavo. */
 // Impostos SOBRE A RECEITA (Presumido/Simples/Reforma). O Lucro Real tributa o
 // lucro efetivo e é calculado em calcularCenario (precisa da DRE inteira).
-export function impostosMes(regime: RegimeId, rec: number, mp: number, p: Premissas): number {
+// `cbsIbsOficial`: quando true (Fase B — modo oficial), o CRÉDITO aproximado de
+// CBS/IBS sobre a MP (`− mp × repasse_cbs_ibs`) NÃO entra aqui — o CBS/IBS líquido
+// (débito−crédito) oficial é aplicado inteiro na linha "CBS/IBS absorvido" em
+// calcularCenario. A desinflação da receita (rd) segue usando `repasse_cbs_ibs`
+// porque, por decisão (swap cirúrgico), as bases de ICMS/Simples/IRPJ dos cenários
+// de reforma permanecem exatamente como reconciliadas.
+export function impostosMes(regime: RegimeId, rec: number, mp: number, p: Premissas, cbsIbsOficial = false): number {
   const icmsLiq = rec * p.icms_pct - mp * p.icms_pct
   const irpjCsllPresumido = (r: number) => r * p.presuncao_irpj * p.irpj_pct
     + Math.max(r * p.presuncao_irpj - p.irpj_adicional_teto, 0) * p.irpj_adicional_pct
     + r * p.presuncao_csll * p.csll_pct
   const aliqSimples = (base: number) => base * (p.simples_nominal - p.simples_parcela / (base * 12))
+  const creditoMpAprox = cbsIbsOficial ? 0 : mp * p.repasse_cbs_ibs
   switch (regime) {
     case 'lp':
       return (rec - rec * p.icms_pct) * p.piscofins_pct + icmsLiq + irpjCsllPresumido(rec)
@@ -243,11 +250,11 @@ export function impostosMes(regime: RegimeId, rec: number, mp: number, p: Premis
       return aliqSimples(rec) + icmsLiq
     case 'simples_h_sem': {
       const rd = rec / (1 + p.repasse_cbs_ibs)   // receita "desinflada" (CBS/IBS absorvido)
-      return aliqSimples(rd) * (1 - p.simples_reducao_hibrido) + (rd * p.icms_pct - mp * p.icms_pct) - mp * p.repasse_cbs_ibs
+      return aliqSimples(rd) * (1 - p.simples_reducao_hibrido) + (rd * p.icms_pct - mp * p.icms_pct) - creditoMpAprox
     }
     case 'lp_sem': {
       const rd = rec / (1 + p.repasse_cbs_ibs)   // LP pós-reforma SEM repasse (análogo ao híbrido): sem PIS/COFINS, com crédito CBS/IBS
-      return (rd * p.icms_pct - mp * p.icms_pct) + irpjCsllPresumido(rd) - mp * p.repasse_cbs_ibs
+      return (rd * p.icms_pct - mp * p.icms_pct) + irpjCsllPresumido(rd) - creditoMpAprox
     }
     case 'lucro_real':
       return 0   // calculado em calcularCenario (depende do lucro antes do IR)
@@ -303,8 +310,14 @@ export interface ResumoCenario {
 }
 export interface Cenario { regime: Regime; linhas: LinhaDRE[]; resumo: ResumoCenario }
 
-/* Monta a DRE completa de um regime a partir da base + premissas. */
-export function calcularCenario(base: BaseOperacional, p: Premissas, regime: RegimeId): Cenario {
+/* Fase B — CBS/IBS LÍQUIDO oficial (débito−crédito) do ano, vindo do endpoint
+ * /api/tributos (motor oficial da Receita Federal). Quando informado, substitui a
+ * aproximação `repasse_cbs_ibs` (11,3%) nos cenários de REFORMA (só eles). */
+export interface TributoOficialReforma { liquidoAnual: number }
+
+/* Monta a DRE completa de um regime a partir da base + premissas.
+ * `oficial` (opcional): CBS/IBS líquido oficial p/ os regimes de reforma. */
+export function calcularCenario(base: BaseOperacional, p: Premissas, regime: RegimeId, oficial?: TributoOficialReforma | null): Cenario {
   const receita = base.receita
   const comissoes = mul(receita, p.comissao_pct)
   const mp = mul(receita, p.mp_pct)
@@ -316,10 +329,20 @@ export function calcularCenario(base: BaseOperacional, p: Premissas, regime: Reg
   const folhaDespesa = base.folhaDespesa.map((s, i) => s * folhaFator + base.beneficioDespesa[i])
   const cmv = add(add(mp, folhaCusto), base.outrosCustos)
   const despesasGA = add(base.despesasGA, folhaDespesa)
-  const cbsAbs = receita.map((r) => cbsAbsorvidoMes(regime, r, p))
+
+  // CBS/IBS absorvido (reforma, sem repasse). Default: aproximação da premissa.
+  // Fase B (swap cirúrgico): se vier `oficial` e o regime for de reforma, usa o
+  // LÍQUIDO oficial rateado por mês proporcional à receita (motor oficial é linear
+  // na base) e o crédito aproximado sai da linha "Impostos" (flag em impostosMes).
+  const ehReforma = REGIMES.find((r) => r.id === regime)?.reforma ?? false
+  const usaOficial = !!oficial && ehReforma
+  const receitaAnualBruta = soma(receita)
+  const cbsAbs = usaOficial
+    ? receita.map((r) => (receitaAnualBruta > 0 ? oficial!.liquidoAnual * (r / receitaAnualBruta) : 0))
+    : receita.map((r) => cbsAbsorvidoMes(regime, r, p))
 
   const impostos = receita.map((rec, i) => {
-    if (regime !== 'lucro_real') return impostosMes(regime, rec, mp[i], p)
+    if (regime !== 'lucro_real') return impostosMes(regime, rec, mp[i], p, usaOficial)
     // Lucro Real: tributa o LUCRO EFETIVO (não a presunção). PIS/COFINS não-cumulativo
     // com crédito sobre a MP; IRPJ/CSLL sobre o lucro antes do IR (depende da DRE inteira).
     const pisCofins = p.pis_cofins_real * (rec - mp[i])
@@ -378,9 +401,10 @@ export function calcularCenario(base: BaseOperacional, p: Premissas, regime: Reg
   return { regime: REGIMES.find((r) => r.id === regime)!, linhas, resumo }
 }
 
-/* Todos os cenários de uma vez (para o Comparativo), já ordenados por Resultado. */
-export function calcularTodos(base: BaseOperacional, p: Premissas): Cenario[] {
-  return REGIMES.map((r) => calcularCenario(base, p, r.id)).sort((a, b) => b.resumo.resultado - a.resumo.resultado)
+/* Todos os cenários de uma vez (para o Comparativo), já ordenados por Resultado.
+ * `oficial` (opcional) alimenta o CBS/IBS líquido oficial nos cenários de reforma. */
+export function calcularTodos(base: BaseOperacional, p: Premissas, oficial?: TributoOficialReforma | null): Cenario[] {
+  return REGIMES.map((r) => calcularCenario(base, p, r.id, oficial)).sort((a, b) => b.resumo.resultado - a.resumo.resultado)
 }
 
 /* ---------------------- explicação da tributação ---------------------- *
